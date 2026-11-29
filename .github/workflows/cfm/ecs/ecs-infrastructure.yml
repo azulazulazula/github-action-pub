@@ -5,7 +5,7 @@ Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: ECS cluster, logging, and internal Application Load Balancer for two Availability Zones.
+    arch: ECS cluster, logging, and internet-facing Application Load Balancer for two Availability Zones.
     must:
       - Keep this stack limited to resources needed before application deployment.
       - Keep the task security group dedicated to the Hello World service.
@@ -18,13 +18,13 @@ Parameters:
 
   VpcCidr:
     Type: String
-    Description: IPv4 CIDR allowed to reach the internal ALB.
+    Description: VPC IPv4 CIDR for ALB egress to ECS targets.
   PublicSubnetId:
     Type: AWS::EC2::Subnet::Id
     Description: Load balancer subnet in the first Availability Zone.
   SecondaryAlbSubnetId:
     Type: AWS::EC2::Subnet::Id
-    Description: Private subnet for the internal load balancer in the second Availability Zone.
+    Description: Public subnet for the internet-facing load balancer in the second Availability Zone.
 
 Resources:
   HelloWorldLogGroup:
@@ -86,15 +86,15 @@ Resources:
     Type: AWS::EC2::SecurityGroup
     Metadata:
       com.aws.cloudformation.Context:
-        why: Allows VPC clients to reach the internal ALB and forwards HTTP to targets in the VPC.
+        why: Allows internet clients to reach the public ALB and forwards HTTP to targets in the VPC.
     Properties:
-      GroupDescription: HTTP for the internal Hello World load balancer
+      GroupDescription: HTTP for the public Hello World load balancer
       VpcId: !Ref VpcId
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 80
           ToPort: 80
-          CidrIp: !Ref VpcCidr
+          CidrIp: 0.0.0.0/0
       SecurityGroupEgress:
         - IpProtocol: tcp
           FromPort: 80
@@ -109,7 +109,7 @@ Resources:
         must:
           - Allow HTTP ingress from the ALB security group only.
     Properties:
-      GroupDescription: Hello World tasks behind the internal load balancer
+      GroupDescription: Hello World tasks behind the public load balancer
       VpcId: !Ref VpcId
       SecurityGroupIngress:
         - IpProtocol: tcp
@@ -121,7 +121,7 @@ Resources:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
     Properties:
       Type: application
-      Scheme: internal
+      Scheme: internet-facing
       SecurityGroups:
         - !Ref LoadBalancerSecurityGroup
       Subnets:

@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Prototype VPC with a public workload subnet and a secondary private subnet for the internal ALB.
+Description: Prototype VPC with a public workload subnet and a secondary public subnet for the internet-facing ALB.
 #差分
 
 Metadata:
@@ -27,7 +27,7 @@ Resources:
     Type: AWS::EC2::InternetGateway
     Metadata:
       com.aws.cloudformation.Context:
-        why: provides internet routing for the single public subnet; no NAT gateway is created
+        why: provides internet routing for both public subnets; no NAT gateway is created
         must:
           - attach only to PrototypeVpc
     Properties:
@@ -83,7 +83,7 @@ Resources:
     Type: AWS::EC2::RouteTable
     Metadata:
       com.aws.cloudformation.Context:
-        why: route table for the public subnet
+        why: route table for both public subnets
     Properties:
       VpcId: !Ref PrototypeVpc
       Tags:
@@ -110,6 +110,12 @@ Resources:
         why: makes the subnet use the public route table
     Properties:
       SubnetId: !Ref PublicSubnet
+      RouteTableId: !Ref PublicRouteTable
+
+  SecondaryAlbSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SecondaryAlbSubnet
       RouteTableId: !Ref PublicRouteTable
 
 Outputs:

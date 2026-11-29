@@ -265,4 +265,4 @@ jobs:
             --output text)
           test "$ALB_DNS" != "None"
           test -n "$ALB_DNS"
-          echo "Hello World (VPC): http://$ALB_DNS" | tee -a "$GITHUB_STEP_SUMMARY"
+          echo "Hello World: http://$ALB_DNS" | tee -a "$GITHUB_STEP_SUMMARY"

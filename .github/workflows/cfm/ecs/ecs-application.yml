@@ -160,7 +160,7 @@ Resources:
         why: Creates the Fargate service before the first image release and lets releases specify the task count.
         must:
           - Use the cluster, security group, log group, and subnet created by the infrastructure workflow.
-          - Keep public IP assignment for image pulls and route application traffic through the internal ALB.
+          - Keep public IP assignment for image pulls and route application traffic through the public ALB.
           - Start at zero tasks when provisioning before the first application image.
           - Configure native ECS blue/green deployments at service creation so revisions can overlap during rollout.
         mutable: review-required
