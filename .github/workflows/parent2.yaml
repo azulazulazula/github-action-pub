@@ -49,7 +49,8 @@ jobs:
           jq -er '.execution_order | if type == "array" then join("\n") else error("invalid execution order") end' \
             "$RUNNER_TEMP/resource-plan.json" > "$RUNNER_TEMP/services.txt"
 
-          workflow=childresource.yaml
+          # workflow=childresource.yaml
+          workflow=childresource_dummy.yaml
           index=0
           while IFS= read -r service; do
             [[ -n "$service" ]] || continue
