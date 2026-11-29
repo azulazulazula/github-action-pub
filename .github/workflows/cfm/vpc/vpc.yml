@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Prototype network for the EC2 workload — uses one public subnet and no NAT gateway to keep the network simple and avoid NAT charges.
+Description: Prototype VPC with a public workload subnet and a secondary public subnet for the internet-facing ALB.
 #差分
 
 Metadata:
@@ -27,7 +27,7 @@ Resources:
     Type: AWS::EC2::InternetGateway
     Metadata:
       com.aws.cloudformation.Context:
-        why: provides internet routing for the single public subnet; no NAT gateway is created
+        why: provides internet routing for both public subnets; no NAT gateway is created
         must:
           - attach only to PrototypeVpc
     Properties:
@@ -63,11 +63,27 @@ Resources:
         - Key: Name
           Value: eiei-mun-vpc-prototype-public
 
+  SecondaryAlbSubnet:
+    Type: AWS::EC2::Subnet
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Provides the second Availability Zone required by the ECS application load balancer.
+        must:
+          - Use a different Availability Zone and a nonoverlapping CIDR from PublicSubnet.
+    Properties:
+      VpcId: !Ref PrototypeVpc
+      CidrBlock: !Select [1, !Cidr [10.0.0.0/16, 2, 8]]
+      AvailabilityZone: !Select [1, !GetAZs ""]
+      MapPublicIpOnLaunch: false
+      Tags:
+        - Key: Name
+          Value: eiei-mun-vpc-prototype-alb-secondary
+
   PublicRouteTable:
     Type: AWS::EC2::RouteTable
     Metadata:
       com.aws.cloudformation.Context:
-        why: route table for the public subnet
+        why: route table for both public subnets
     Properties:
       VpcId: !Ref PrototypeVpc
       Tags:
@@ -96,7 +112,19 @@ Resources:
       SubnetId: !Ref PublicSubnet
       RouteTableId: !Ref PublicRouteTable
 
+  SecondaryAlbSubnetRouteTableAssociation:
+    Type: AWS::EC2::SubnetRouteTableAssociation
+    Properties:
+      SubnetId: !Ref SecondaryAlbSubnet
+      RouteTableId: !Ref PublicRouteTable
+
 Outputs:
+  VpcCidr:
+    Value: !GetAtt PrototypeVpc.CidrBlock
+
+  SecondaryAlbSubnetId:
+    Value: !Ref SecondaryAlbSubnet
+
   VpcId:
     Description: ID of the prototype VPC
     Value: !Ref PrototypeVpc

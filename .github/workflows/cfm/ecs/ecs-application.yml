@@ -41,6 +41,19 @@ Parameters:
     Type: AWS::EC2::Subnet::Id
     Description: Existing public subnet in the dedicated prototype VPC.
 
+  BlueTargetGroupArn:
+    Type: String
+    Description: Initial target group for the ECS service.
+  GreenTargetGroupArn:
+    Type: String
+    Description: Alternate target group used for Blue/Green deployments.
+  ProductionListenerRuleArn:
+    Type: String
+    Description: ALB rule managed by ECS during traffic shifts.
+  LoadBalancerRoleArn:
+    Type: String
+    Description: Infrastructure role used by ECS to manage the ALB.
+
 Resources:
   HelloWorldTaskDefinition:
     Type: AWS::ECS::TaskDefinition
@@ -147,7 +160,7 @@ Resources:
         why: Creates the Fargate service before the first image release and lets releases specify the task count.
         must:
           - Use the cluster, security group, log group, and subnet created by the infrastructure workflow.
-          - Keep AssignPublicIp enabled for browser access and image pull from this public-subnet prototype.
+          - Keep public IP assignment for image pulls and route application traffic through the public ALB.
           - Start at zero tasks when provisioning before the first application image.
           - Configure native ECS blue/green deployments at service creation so revisions can overlap during rollout.
         mutable: review-required
@@ -164,6 +177,15 @@ Resources:
         BakeTimeInMinutes: 3
         MinimumHealthyPercent: 100
         MaximumPercent: 200
+      LoadBalancers:
+        - ContainerName: hello-world-proxy
+          ContainerPort: 80
+          TargetGroupArn: !Ref BlueTargetGroupArn
+          AdvancedConfiguration:
+            AlternateTargetGroupArn: !Ref GreenTargetGroupArn
+            ProductionListenerRule: !Ref ProductionListenerRuleArn
+            RoleArn: !Ref LoadBalancerRoleArn
+      HealthCheckGracePeriodSeconds: 60
       NetworkConfiguration:
         AwsvpcConfiguration:
           AssignPublicIp: ENABLED

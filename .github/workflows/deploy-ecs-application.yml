@@ -100,7 +100,7 @@ jobs:
             --output text)
           SECURITY_GROUP_ID=$(aws cloudformation describe-stacks \
             --stack-name "$ECS_INFRA_STACK" \
-            --query "Stacks[0].Outputs[?OutputKey=='SecurityGroupId'].OutputValue | [0]" \
+            --query "Stacks[0].Outputs[?OutputKey=='LoadBalancedTaskSecurityGroupId'].OutputValue | [0]" \
             --output text)
           LOG_GROUP_NAME=$(aws cloudformation describe-stacks \
             --stack-name "$ECS_INFRA_STACK" \
@@ -146,6 +146,15 @@ jobs:
             --query 'repositories[0].repositoryUri' \
             --output text
 
+          ALB_DNS=$(aws cloudformation describe-stacks \
+            --stack-name "$ECS_INFRA_STACK" \
+            --query "Stacks[0].Outputs[?OutputKey=='LoadBalancerDnsName'].OutputValue | [0]" \
+            --output text)
+          if [[ -z "$ALB_DNS" || "$ALB_DNS" == None ]]; then
+            echo "Apply the ECS infrastructure CloudFormation stack before deploying the image." >&2
+            exit 1
+          fi
+
           PROJECT_NAME=$(aws codebuild batch-get-projects \
             --names "$CODEBUILD_PROJECT" \
             --query 'projects[0].name' \
@@ -168,10 +177,6 @@ jobs:
           fi
 
           echo "ECS foundation, VPC, ECR, CodeBuild project, and GitHub connection are ready." | tee -a "$GITHUB_STEP_SUMMARY"
-          echo "cluster_arn=$CLUSTER_ARN" >> "$GITHUB_OUTPUT"
-          echo "security_group_id=$SECURITY_GROUP_ID" >> "$GITHUB_OUTPUT"
-          echo "log_group_name=$LOG_GROUP_NAME" >> "$GITHUB_OUTPUT"
-          echo "public_subnet_id=$PUBLIC_SUBNET_ID" >> "$GITHUB_OUTPUT"
 
       - name: Read Docker base image
         id: image-metadata
@@ -234,27 +239,12 @@ jobs:
           IMAGE_URI: ${{ steps.build.outputs.uri }}
           BASE_IMAGE: ${{ steps.image-metadata.outputs.base_image }}
           SOURCE_REVISION: ${{ inputs.source_sha || github.sha }}
-          CLUSTER_ARN: ${{ steps.prerequisites.outputs.cluster_arn }}
-          SECURITY_GROUP_ID: ${{ steps.prerequisites.outputs.security_group_id }}
-          LOG_GROUP_NAME: ${{ steps.prerequisites.outputs.log_group_name }}
-          PUBLIC_SUBNET_ID: ${{ steps.prerequisites.outputs.public_subnet_id }}
         run: |
           set -euo pipefail
-          aws cloudformation validate-template \
-            --template-body file://.github/workflows/cfm/ecs/ecs-application.yml
-          aws cloudformation deploy \
-            --template-file .github/workflows/cfm/ecs/ecs-application.yml \
-            --stack-name "$ECS_APP_STACK" \
-            --parameter-overrides \
-              ImageUri="$IMAGE_URI" \
-              DesiredCount=1 \
-              BaseImage="$BASE_IMAGE" \
-              SourceRevision="$SOURCE_REVISION" \
-              ClusterArn="$CLUSTER_ARN" \
-              SecurityGroupId="$SECURITY_GROUP_ID" \
-              LogGroupName="$LOG_GROUP_NAME" \
-              PublicSubnetId="$PUBLIC_SUBNET_ID" \
-            --no-fail-on-empty-changeset
+          python3 .github/scripts/apply-cloudformation-stack.py "$ECS_APP_STACK" \
+            .github/workflows/cfm/ecs/ecs-application.yml --manifest depend2.txt \
+            --parameters "ImageUri=$IMAGE_URI" "DesiredCount=1" \
+              "BaseImage=$BASE_IMAGE" "SourceRevision=$SOURCE_REVISION"
 
           ECS_CLUSTER=$(aws cloudformation describe-stacks \
             --stack-name "$ECS_INFRA_STACK" \
@@ -278,23 +268,10 @@ jobs:
           fi
           echo "ECS Blue/Green（ベイク時間 3 分）を確認しました。" | tee -a "$GITHUB_STEP_SUMMARY"
 
-          TASK_ARN=$(aws ecs list-tasks \
-            --cluster "$ECS_CLUSTER" \
-            --service-name "$ECS_SERVICE" \
-            --desired-status RUNNING \
-            --query 'taskArns[0]' \
+          ALB_DNS=$(aws cloudformation describe-stacks \
+            --stack-name "$ECS_INFRA_STACK" \
+            --query "Stacks[0].Outputs[?OutputKey=='LoadBalancerDnsName'].OutputValue | [0]" \
             --output text)
-          test "$TASK_ARN" != "None"
-          ENI_ID=$(aws ecs describe-tasks \
-            --cluster "$ECS_CLUSTER" \
-            --tasks "$TASK_ARN" \
-            --query "tasks[0].attachments[0].details[?name=='networkInterfaceId'].value | [0]" \
-            --output text)
-          test "$ENI_ID" != "None"
-          PUBLIC_IP=$(aws ec2 describe-network-interfaces \
-            --network-interface-ids "$ENI_ID" \
-            --query 'NetworkInterfaces[0].Association.PublicIp' \
-            --output text)
-          test "$PUBLIC_IP" != "None"
-
-          echo "Hello World URL: http://$PUBLIC_IP" | tee -a "$GITHUB_STEP_SUMMARY"
+          test "$ALB_DNS" != "None"
+          test -n "$ALB_DNS"
+          echo "Hello World: http://$ALB_DNS" | tee -a "$GITHUB_STEP_SUMMARY"

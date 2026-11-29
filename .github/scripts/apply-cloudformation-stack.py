@@ -201,14 +201,13 @@ def main() -> int:
     parser.add_argument("stack", nargs="?")
     parser.add_argument("template", nargs="?")
     parser.add_argument("--plan-service")
-    inputs = parser.add_mutually_exclusive_group()
-    inputs.add_argument("--parameters", nargs="*", default=[])
-    inputs.add_argument("--manifest", type=Path)
+    parser.add_argument("--parameters", nargs="*", default=[])
+    parser.add_argument("--manifest", type=Path)
     parser.add_argument("--capability", choices=["CAPABILITY_NAMED_IAM"])
     args = parser.parse_args()
     try:
         if args.plan_service:
-            if not args.manifest or args.stack or args.template or args.capability:
+            if not args.manifest or args.stack or args.template or args.capability or args.parameters:
                 parser.error("--plan-service requires --manifest and no stack or template")
             print(json.dumps(deployment_plan(args.manifest, args.plan_service)))
             return 0
