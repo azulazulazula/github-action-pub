@@ -31,15 +31,56 @@ def find_stack(name: str):
         raise
 
 
-def resolve_parameters(manifest: Path, name: str, creating: bool) -> dict[str, str]:
-    desired = {}
-    seen = set()
-    stack_outputs = {}
+def manifest_rows(manifest: Path, section: str):
+    current = None
     for line_number, raw_line in enumerate(manifest.read_text(encoding="utf-8").splitlines(), start=1):
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        fields = [field.strip() for field in line.split("|")]
+        if line in {"[stacks]", "[parameters]"}:
+            current = line
+        elif current == section:
+            yield line_number, [field.strip() for field in line.split("|")]
+
+
+def deployment_plan(manifest: Path, service: str) -> dict:
+    stacks = []
+    seen = set()
+    config = None
+    for line_number, fields in manifest_rows(manifest, "[stacks]"):
+        if len(fields) != 6 or not all(fields):
+            raise ValueError(f"{manifest}:{line_number}: expected six nonempty fields")
+        owner, name, template, capability, role, group = fields
+        if name in seen:
+            raise ValueError(f"{manifest}:{line_number}: duplicate stack {name}")
+        seen.add(name)
+        if owner != service:
+            continue
+        path = Path(template)
+        if (
+            not path.is_relative_to(".github/workflows/cfm")
+            or ".." in path.parts
+            or path.suffix not in {".yml", ".yaml"}
+            or not path.is_file()
+        ):
+            raise ValueError(f"{manifest}:{line_number}: invalid CloudFormation template {template}")
+        if capability not in {"-", "CAPABILITY_NAMED_IAM"}:
+            raise ValueError(f"{manifest}:{line_number}: unsupported capability {capability}")
+        row_config = (role, group)
+        if config is not None and config != row_config:
+            raise ValueError(f"{manifest}:{line_number}: one role and concurrency group are required per service")
+        config = row_config
+        stacks.append({"name": name, "template": template, "capability": capability})
+    if config is None:
+        raise ValueError(f"{manifest}: no stacks defined for {service}")
+    return {"role": config[0], "group": config[1], "stacks": stacks}
+
+
+def resolve_parameters(manifest: Path, name: str, creating: bool) -> dict[str, str]:
+    desired = {}
+    seen = set()
+    stack_outputs = {}
+    for line_number, fields in manifest_rows(manifest, "[parameters]"):
         if len(fields) != 5 or not all(fields):
             raise ValueError(f"{manifest}:{line_number}: expected five nonempty fields")
         stack, parameter, source, setting, phase = fields
@@ -157,14 +198,22 @@ def apply_stack(
 
 def main() -> int:
     parser = argparse.ArgumentParser()
-    parser.add_argument("stack")
-    parser.add_argument("template")
+    parser.add_argument("stack", nargs="?")
+    parser.add_argument("template", nargs="?")
+    parser.add_argument("--plan-service")
     inputs = parser.add_mutually_exclusive_group()
     inputs.add_argument("--parameters", nargs="*", default=[])
     inputs.add_argument("--manifest", type=Path)
     parser.add_argument("--capability", choices=["CAPABILITY_NAMED_IAM"])
     args = parser.parse_args()
     try:
+        if args.plan_service:
+            if not args.manifest or args.stack or args.template or args.capability:
+                parser.error("--plan-service requires --manifest and no stack or template")
+            print(json.dumps(deployment_plan(args.manifest, args.plan_service)))
+            return 0
+        if not args.stack or not args.template:
+            parser.error("apply requires a stack and a template")
         apply_stack(args.stack, args.template, args.parameters, args.capability, args.manifest)
     except (OSError, RuntimeError, ValueError) as error:
         print(error, file=sys.stderr)

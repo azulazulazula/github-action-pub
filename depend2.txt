@@ -1,3 +1,14 @@
+# スタック定義。同じサービスのスタックは上から順に適用する。
+# サービス | スタック | テンプレート | IAM capability（不要なら -） | デプロイロール | 同時実行グループ
+[stacks]
+VPC | eiei-mun-vpc-prototype | .github/workflows/cfm/vpc/vpc.yml | - | ra-men-role | deploy-vpc-prototype
+S3 | eiei-mun-s3-prototype | .github/workflows/cfm/s3/s3.yml | - | ra-men-role | deploy-s3-prototype
+EC2 | eiei-mun-ec2-prototype | .github/workflows/cfm/ec2.yml | - | ra-men-role | deploy-ec2-prototype
+ECS | eiei-mun-ecs-infrastructure | .github/workflows/cfm/ecs/ecs-infrastructure.yml | - | ra-men-role | deploy-ecs-application
+ECS | eiei-mun-ecs-application | .github/workflows/cfm/ecs/ecs-application.yml | - | ra-men-role | deploy-ecs-application
+LAMBDA | eiei-mun-lambda-prototype | .github/workflows/cfm/lamda.yaml | CAPABILITY_NAMED_IAM | denka-role | deploy-lambda-prototype
+
+[parameters]
 # CloudFormation パラメーター定義
 # スタック | パラメーター | 取得元 | 設定値 | 適用時期（all / create）
 # stack-output の設定値は スタック名:出力名。
