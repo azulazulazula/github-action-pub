@@ -18,12 +18,11 @@ eiei-mun-ec2-prototype | AmiId | latest-ec2-image | {"owners":["amazon"],"filter
 eiei-mun-ecs-infrastructure | VpcId | stack-output | eiei-mun-vpc-prototype:VpcId | all
 eiei-mun-ecs-infrastructure | VpcCidr | stack-output | eiei-mun-vpc-prototype:VpcCidr | all
 eiei-mun-ecs-infrastructure | PublicSubnetId | stack-output | eiei-mun-vpc-prototype:PublicSubnetId | all
-eiei-mun-ecs-infrastructure | SecondPublicSubnetId | stack-output | eiei-mun-vpc-prototype:SecondPublicSubnetId | all
+eiei-mun-ecs-infrastructure | SecondaryAlbSubnetId | stack-output | eiei-mun-vpc-prototype:SecondaryAlbSubnetId | all
 eiei-mun-ecs-application | ClusterArn | stack-output | eiei-mun-ecs-infrastructure:ClusterArn | all
 eiei-mun-ecs-application | SecurityGroupId | stack-output | eiei-mun-ecs-infrastructure:LoadBalancedTaskSecurityGroupId | all
 eiei-mun-ecs-application | LogGroupName | stack-output | eiei-mun-ecs-infrastructure:LogGroupName | all
 eiei-mun-ecs-application | PublicSubnetId | stack-output | eiei-mun-vpc-prototype:PublicSubnetId | all
-eiei-mun-ecs-application | SecondPublicSubnetId | stack-output | eiei-mun-vpc-prototype:SecondPublicSubnetId | all
 eiei-mun-ecs-application | BlueTargetGroupArn | stack-output | eiei-mun-ecs-infrastructure:BlueTargetGroupArn | all
 eiei-mun-ecs-application | GreenTargetGroupArn | stack-output | eiei-mun-ecs-infrastructure:GreenTargetGroupArn | all
 eiei-mun-ecs-application | ProductionListenerRuleArn | stack-output | eiei-mun-ecs-infrastructure:ProductionListenerRuleArn | all

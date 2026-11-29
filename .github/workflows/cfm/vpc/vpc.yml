@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Prototype VPC with public subnets in two Availability Zones for EC2 and the ECS load balancer.
+Description: Prototype VPC with a public workload subnet and a secondary private subnet for the internal ALB.
 #差分
 
 Metadata:
@@ -63,7 +63,7 @@ Resources:
         - Key: Name
           Value: eiei-mun-vpc-prototype-public
 
-  SecondPublicSubnet:
+  SecondaryAlbSubnet:
     Type: AWS::EC2::Subnet
     Metadata:
       com.aws.cloudformation.Context:
@@ -74,10 +74,10 @@ Resources:
       VpcId: !Ref PrototypeVpc
       CidrBlock: !Select [1, !Cidr [10.0.0.0/16, 2, 8]]
       AvailabilityZone: !Select [1, !GetAZs ""]
-      MapPublicIpOnLaunch: true
+      MapPublicIpOnLaunch: false
       Tags:
         - Key: Name
-          Value: eiei-mun-vpc-prototype-public-secondary
+          Value: eiei-mun-vpc-prototype-alb-secondary
 
   PublicRouteTable:
     Type: AWS::EC2::RouteTable
@@ -112,18 +112,12 @@ Resources:
       SubnetId: !Ref PublicSubnet
       RouteTableId: !Ref PublicRouteTable
 
-  SecondPublicSubnetRouteTableAssociation:
-    Type: AWS::EC2::SubnetRouteTableAssociation
-    Properties:
-      SubnetId: !Ref SecondPublicSubnet
-      RouteTableId: !Ref PublicRouteTable
-
 Outputs:
   VpcCidr:
     Value: !GetAtt PrototypeVpc.CidrBlock
 
-  SecondPublicSubnetId:
-    Value: !Ref SecondPublicSubnet
+  SecondaryAlbSubnetId:
+    Value: !Ref SecondaryAlbSubnet
 
   VpcId:
     Description: ID of the prototype VPC

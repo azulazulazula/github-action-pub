@@ -41,9 +41,6 @@ Parameters:
     Type: AWS::EC2::Subnet::Id
     Description: Existing public subnet in the dedicated prototype VPC.
 
-  SecondPublicSubnetId:
-    Type: AWS::EC2::Subnet::Id
-    Description: Public subnet in the second Availability Zone.
   BlueTargetGroupArn:
     Type: String
     Description: Initial target group for the ECS service.
@@ -194,7 +191,6 @@ Resources:
           AssignPublicIp: ENABLED
           Subnets:
             - !Ref PublicSubnetId
-            - !Ref SecondPublicSubnetId
           SecurityGroups:
             - !Ref SecurityGroupId
       Tags:

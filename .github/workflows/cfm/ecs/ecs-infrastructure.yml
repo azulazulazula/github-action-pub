@@ -22,9 +22,9 @@ Parameters:
   PublicSubnetId:
     Type: AWS::EC2::Subnet::Id
     Description: Load balancer subnet in the first Availability Zone.
-  SecondPublicSubnetId:
+  SecondaryAlbSubnetId:
     Type: AWS::EC2::Subnet::Id
-    Description: Load balancer subnet in the second Availability Zone.
+    Description: Private subnet for the internal load balancer in the second Availability Zone.
 
 Resources:
   HelloWorldLogGroup:
@@ -126,7 +126,7 @@ Resources:
         - !Ref LoadBalancerSecurityGroup
       Subnets:
         - !Ref PublicSubnetId
-        - !Ref SecondPublicSubnetId
+        - !Ref SecondaryAlbSubnetId
 
   BlueTargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
