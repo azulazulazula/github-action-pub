@@ -7,14 +7,14 @@ ECS | .github/workflows/cfm/ecs/**,src/ecs/** | VPC
 LAMBDA | .github/workflows/cfm/lamda.yaml,src/lambda/** | S3
 
 # スタック定義。同じサービスのスタックは上から順に適用する。
-# サービス | 複数スタックがある場合の接尾辞（不要なら -） | テンプレート | IAM capability（不要なら -） | デプロイロール | 同時実行グループ
+# サービス | 複数スタックがある場合の接尾辞（不要なら -） | テンプレート | IAM capability（不要なら -） | 同時実行グループ
 [stacks]
-VPC | - | .github/workflows/cfm/vpc/vpc.yml | - | ra-men-role | deploy-vpc-prototype
-S3 | - | .github/workflows/cfm/s3/s3.yml | - | ra-men-role | deploy-s3-prototype
-EC2 | - | .github/workflows/cfm/ec2.yml | - | ra-men-role | deploy-ec2-prototype
-ECS | infrastructure | .github/workflows/cfm/ecs/ecs-infrastructure.yml | - | ra-men-role | deploy-ecs-application
-ECS | application | .github/workflows/cfm/ecs/ecs-application.yml | - | ra-men-role | deploy-ecs-application
-LAMBDA | - | .github/workflows/cfm/lamda.yaml | CAPABILITY_NAMED_IAM | denka-role | deploy-lambda-prototype
+VPC | - | .github/workflows/cfm/vpc/vpc.yml | - | deploy-vpc-prototype
+S3 | - | .github/workflows/cfm/s3/s3.yml | - | deploy-s3-prototype
+EC2 | - | .github/workflows/cfm/ec2.yml | - | deploy-ec2-prototype
+ECS | infrastructure | .github/workflows/cfm/ecs/ecs-infrastructure.yml | - | deploy-ecs-application
+ECS | application | .github/workflows/cfm/ecs/ecs-application.yml | - | deploy-ecs-application
+LAMBDA | - | .github/workflows/cfm/lamda.yaml | CAPABILITY_NAMED_IAM | deploy-lambda-prototype
 
 [parameters]
 # CloudFormation パラメーター定義

@@ -51,7 +51,6 @@ jobs:
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       service: ${{ steps.source.outputs.service }}
-      role: ${{ steps.source.outputs.role }}
       group: ${{ steps.source.outputs.group }}
       stacks: ${{ steps.source.outputs.stacks }}
     steps:
@@ -84,7 +83,6 @@ jobs:
           {
             echo "sha=$SOURCE_SHA"
             echo "service=${SERVICE^^}"
-            echo "role=$(jq -er '.role' <<<"$plan")"
             echo "group=$(jq -er '.group' <<<"$plan")"
             echo "stacks=$(jq -ec '.stacks' <<<"$plan")"
           } >> "$GITHUB_OUTPUT"
@@ -107,7 +105,7 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::798452926315:role/${{ needs.verify-source.outputs.role }}
+          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
           aws-region: ap-south-1
           allowed-account-ids: "798452926315"
 
