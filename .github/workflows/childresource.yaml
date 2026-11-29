@@ -104,7 +104,6 @@ jobs:
           SERVICE: ${{ needs.verify-source.outputs.service }}
         run: |
           set -euo pipefail
-          parameters=()
           capabilities=()
           case "$SERVICE" in
             S3) template=.github/workflows/cfm/s3/s3.yml ;;
@@ -121,26 +120,15 @@ jobs:
                 --content-type application/zip --query VersionId --output text)
               [[ -n "$version" && "$version" != None && "$version" != null ]] \
                 || { echo "Lambda ZIP の S3 VersionId が取得できません。" >&2; exit 1; }
-              parameters=("CodeBucket=$bucket" "CodeKey=$key" "CodeVersion=$version")
+              export LAMBDA_CODE_BUCKET="$bucket" LAMBDA_CODE_KEY="$key" LAMBDA_CODE_VERSION="$version"
               capabilities=(--capability CAPABILITY_NAMED_IAM)
               ;;
-            EC2)
-              template=.github/workflows/cfm/ec2.yml
-              vpc_stack=$(aws cloudformation describe-stacks --stack-name eiei-mun-vpc-prototype)
-              vpc=$(jq -er '.Stacks[0].Outputs[] | select(.OutputKey == "VpcId").OutputValue' <<<"$vpc_stack")
-              subnet=$(jq -er '.Stacks[0].Outputs[] | select(.OutputKey == "PublicSubnetId").OutputValue' <<<"$vpc_stack")
-              ami=$(aws ec2 describe-images --owners amazon \
-                --filters 'Name=name,Values=al2023-ami-2023.*-kernel-*-arm64' \
-                          Name=architecture,Values=arm64 Name=state,Values=available \
-                --query 'sort_by(Images,&CreationDate)[-1].ImageId' --output text)
-              [[ "$ami" == ami-* ]] || { echo "AL2023 ARM64 AMI が見つかりません。" >&2; exit 1; }
-              parameters=("AmiId=$ami" "VpcId=$vpc" "SubnetId=$subnet")
-              ;;
+            EC2) template=.github/workflows/cfm/ec2.yml ;;
           esac
 
           stack="eiei-mun-${SERVICE,,}-prototype"
           exec python3 .github/scripts/apply-cloudformation-stack.py "$stack" "$template" \
-            --parameters "${parameters[@]}" "${capabilities[@]}"
+            --manifest depend2.txt "${capabilities[@]}"
 
   provision-ecs:
     name: Provision ECS foundation and service
@@ -153,7 +141,6 @@ jobs:
     env:
       AWS_REGION: ap-south-1
       AWS_ACCOUNT_ID: '798452926315'
-      VPC_STACK: eiei-mun-vpc-prototype
       ECS_APP_STACK: eiei-mun-ecs-application
       ECS_INFRA_STACK: eiei-mun-ecs-infrastructure
     environment: dev
@@ -174,93 +161,23 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
           allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
 
-      - name: Read and verify VPC outputs
-        id: vpc
-        run: |
-          set -euo pipefail
-          VPC_STATUS=$(aws cloudformation describe-stacks \
-            --stack-name "$VPC_STACK" \
-            --query 'Stacks[0].StackStatus' \
-            --output text)
-          case "$VPC_STATUS" in
-            CREATE_COMPLETE|UPDATE_COMPLETE) ;;
-            *)
-              echo "VPC stack is not ready: $VPC_STATUS" >&2
-              exit 1
-              ;;
-          esac
-
-          VPC_ID=$(aws cloudformation describe-stacks \
-            --stack-name "$VPC_STACK" \
-            --query "Stacks[0].Outputs[?OutputKey=='VpcId'].OutputValue | [0]" \
-            --output text)
-          PUBLIC_SUBNET_ID=$(aws cloudformation describe-stacks \
-            --stack-name "$VPC_STACK" \
-            --query "Stacks[0].Outputs[?OutputKey=='PublicSubnetId'].OutputValue | [0]" \
-            --output text)
-          test "$VPC_ID" != "None"
-          test "$PUBLIC_SUBNET_ID" != "None"
-          echo "vpc_id=$VPC_ID" >> "$GITHUB_OUTPUT"
-          echo "public_subnet_id=$PUBLIC_SUBNET_ID" >> "$GITHUB_OUTPUT"
-
-      - name: Validate and provision ECS foundation
+      - name: Provision ECS foundation
         id: foundation
-        env:
-          VPC_ID: ${{ steps.vpc.outputs.vpc_id }}
         run: |
           set -euo pipefail
           exec python3 .github/scripts/apply-cloudformation-stack.py \
             "$ECS_INFRA_STACK" .github/workflows/cfm/ecs/ecs-infrastructure.yml \
-            --parameters "VpcId=$VPC_ID"
+            --manifest depend2.txt
 
       - name: Provision ECS service
         id: service
         env:
-          PUBLIC_SUBNET_ID: ${{ steps.vpc.outputs.public_subnet_id }}
+          SOURCE_REVISION: ${{ needs.verify-source.outputs.sha }}
         run: |
           set -euo pipefail
-
-          foundation=$(aws cloudformation describe-stacks --stack-name "$ECS_INFRA_STACK" \
-            --query 'Stacks[0].Outputs' --output json)
-          cluster=$(jq -er '.[] | select(.OutputKey == "ClusterArn").OutputValue' <<<"$foundation")
-          security_group=$(jq -er '.[] | select(.OutputKey == "SecurityGroupId").OutputValue' <<<"$foundation")
-          log_group=$(jq -er '.[] | select(.OutputKey == "LogGroupName").OutputValue' <<<"$foundation")
-          parameters=(
-            "ClusterArn=$cluster"
-            "SecurityGroupId=$security_group"
-            "LogGroupName=$log_group"
-            "PublicSubnetId=$PUBLIC_SUBNET_ID"
-          )
-
-          initial=false
-          if stack_status=$(aws cloudformation describe-stacks --stack-name "$ECS_APP_STACK" \
-            --query 'Stacks[0].StackStatus' --output text 2>&1); then
-            case "$stack_status" in
-              REVIEW_IN_PROGRESS) echo "ECS service stack has an unexecuted Change Set." >&2; exit 1 ;;
-              CREATE_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE|IMPORT_COMPLETE|IMPORT_ROLLBACK_COMPLETE) ;;
-              *) echo "ECS service stack is not ready: $stack_status" >&2; exit 1 ;;
-            esac
-          elif [[ "$stack_status" == *"ValidationError"* && "$stack_status" == *"Stack with id $ECS_APP_STACK does not exist"* ]]; then
-            initial=true
-          else
-            echo "$stack_status" >&2
-            exit 1
-          fi
-
-          if [[ "$initial" == true ]]; then
-            # With zero tasks, ECS has no image to pull.
-            bootstrap_image=public.ecr.aws/docker/library/busybox:1.37
-            parameters+=(
-              "ImageUri=$bootstrap_image"
-              "BaseImage=$bootstrap_image"
-              "SourceRevision=$(git rev-parse HEAD)"
-              "DesiredCount=0"
-            )
-          fi
-
           exec python3 .github/scripts/apply-cloudformation-stack.py \
             "$ECS_APP_STACK" .github/workflows/cfm/ecs/ecs-application.yml \
-            --parameters "${parameters[@]}"
+            --manifest depend2.txt
 
       - name: Show CloudFormation failure events
         if: failure() && (steps.foundation.outcome == 'failure' || steps.service.outcome == 'failure')

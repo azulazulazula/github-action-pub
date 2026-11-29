@@ -4,13 +4,15 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
+from pathlib import Path
 import subprocess
 import sys
 
 
-def aws(*args: str):
+def aws(*args: str, service: str = "cloudformation"):
     result = subprocess.run(
-        ["aws", "cloudformation", *args, "--output", "json", "--no-cli-pager"],
+        ["aws", service, *args, "--output", "json", "--no-cli-pager"],
         capture_output=True,
         text=True,
     )
@@ -29,8 +31,69 @@ def find_stack(name: str):
         raise
 
 
-def apply_stack(name: str, template: str, overrides: list[str], capability: str | None):
+def resolve_parameters(manifest: Path, name: str, creating: bool) -> dict[str, str]:
     desired = {}
+    seen = set()
+    stack_outputs = {}
+    for line_number, raw_line in enumerate(manifest.read_text(encoding="utf-8").splitlines(), start=1):
+        line = raw_line.strip()
+        if not line or line.startswith("#"):
+            continue
+        fields = [field.strip() for field in line.split("|")]
+        if len(fields) != 5 or not all(fields):
+            raise ValueError(f"{manifest}:{line_number}: expected five nonempty fields")
+        stack, parameter, source, setting, phase = fields
+        if phase not in {"all", "create"} or source not in {"stack-output", "env", "literal", "latest-ec2-image"}:
+            raise ValueError(f"{manifest}:{line_number}: invalid source or phase")
+        identity = (stack, parameter)
+        if identity in seen:
+            raise ValueError(f"{manifest}:{line_number}: duplicate parameter for {stack}: {parameter}")
+        seen.add(identity)
+        if stack != name or (phase == "create" and not creating):
+            continue
+
+        match source:
+            case "stack-output":
+                origin, separator, output = setting.partition(":")
+                if not separator or not origin or not output:
+                    raise ValueError(f"{manifest}:{line_number}: expected stack:output")
+                if origin not in stack_outputs:
+                    upstream = find_stack(origin)
+                    if upstream is None or upstream["StackStatus"] not in {
+                        "CREATE_COMPLETE", "UPDATE_COMPLETE", "UPDATE_ROLLBACK_COMPLETE",
+                        "IMPORT_COMPLETE", "IMPORT_ROLLBACK_COMPLETE",
+                    }:
+                        raise RuntimeError(f"Parameter source stack is not ready: {origin}")
+                    stack_outputs[origin] = {
+                        item["OutputKey"]: item["OutputValue"] for item in upstream.get("Outputs", [])
+                    }
+                value = stack_outputs[origin].get(output)
+            case "env":
+                value = os.environ.get(setting)
+            case "literal":
+                value = setting
+            case "latest-ec2-image":
+                image = json.loads(setting)
+                value = aws(
+                    "describe-images", "--owners", *image["owners"],
+                    "--filters", json.dumps(image["filters"]),
+                    "--query", "sort_by(Images,&CreationDate)[-1].ImageId", service="ec2",
+                )
+                if not isinstance(value, str) or not value.startswith("ami-"):
+                    raise RuntimeError(f"{name}: AMI matching the configured filters was not found")
+        if not isinstance(value, str) or not value or value in {"None", "null"}:
+            raise RuntimeError(f"{name}: no value for {parameter} from {source} ({setting})")
+        desired[parameter] = value
+    return desired
+
+
+def apply_stack(
+    name: str, template: str, overrides: list[str], capability: str | None, manifest: Path | None = None,
+):
+    stack = find_stack(name)
+    if stack and stack["StackStatus"] == "REVIEW_IN_PROGRESS":
+        raise RuntimeError(f"{name} is an unexecuted Change Set placeholder. Review it before retrying.")
+    desired = resolve_parameters(manifest, name, stack is None) if manifest else {}
     for override in overrides:
         key, separator, value = override.partition("=")
         if not key or not separator or key in desired:
@@ -44,15 +107,12 @@ def apply_stack(name: str, template: str, overrides: list[str], capability: str 
     if unknown_keys:
         raise ValueError(f"Parameters not declared in {template}: {', '.join(sorted(unknown_keys))}")
 
-    stack = find_stack(name)
     parameters = [{"ParameterKey": key, "ParameterValue": value} for key, value in desired.items()]
     if stack is None:
         operation = "create-stack"
         waiter = "stack-create-complete"
         success = "CREATE_COMPLETE"
     else:
-        if stack["StackStatus"] == "REVIEW_IN_PROGRESS":
-            raise RuntimeError(f"{name} is an unexecuted Change Set placeholder. Review it before retrying.")
         operation = "update-stack"
         waiter = "stack-update-complete"
         success = "UPDATE_COMPLETE"
@@ -99,12 +159,14 @@ def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("stack")
     parser.add_argument("template")
-    parser.add_argument("--parameters", nargs="*", default=[])
+    inputs = parser.add_mutually_exclusive_group()
+    inputs.add_argument("--parameters", nargs="*", default=[])
+    inputs.add_argument("--manifest", type=Path)
     parser.add_argument("--capability", choices=["CAPABILITY_NAMED_IAM"])
     args = parser.parse_args()
     try:
-        apply_stack(args.stack, args.template, args.parameters, args.capability)
-    except (RuntimeError, ValueError) as error:
+        apply_stack(args.stack, args.template, args.parameters, args.capability, args.manifest)
+    except (OSError, RuntimeError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1
     return 0

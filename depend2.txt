@@ -1,0 +1,18 @@
+# CloudFormation パラメーター定義
+# スタック | パラメーター | 取得元 | 設定値 | 適用時期（all / create）
+# stack-output の設定値は スタック名:出力名。
+eiei-mun-ec2-prototype | VpcId | stack-output | eiei-mun-vpc-prototype:VpcId | all
+eiei-mun-ec2-prototype | SubnetId | stack-output | eiei-mun-vpc-prototype:PublicSubnetId | all
+eiei-mun-ec2-prototype | AmiId | latest-ec2-image | {"owners":["amazon"],"filters":[{"Name":"name","Values":["al2023-ami-2023.*-kernel-*-arm64"]},{"Name":"architecture","Values":["arm64"]},{"Name":"state","Values":["available"]}]} | all
+eiei-mun-ecs-infrastructure | VpcId | stack-output | eiei-mun-vpc-prototype:VpcId | all
+eiei-mun-ecs-application | ClusterArn | stack-output | eiei-mun-ecs-infrastructure:ClusterArn | all
+eiei-mun-ecs-application | SecurityGroupId | stack-output | eiei-mun-ecs-infrastructure:SecurityGroupId | all
+eiei-mun-ecs-application | LogGroupName | stack-output | eiei-mun-ecs-infrastructure:LogGroupName | all
+eiei-mun-ecs-application | PublicSubnetId | stack-output | eiei-mun-vpc-prototype:PublicSubnetId | all
+eiei-mun-ecs-application | ImageUri | literal | public.ecr.aws/docker/library/busybox:1.37 | create
+eiei-mun-ecs-application | BaseImage | literal | public.ecr.aws/docker/library/busybox:1.37 | create
+eiei-mun-ecs-application | SourceRevision | env | SOURCE_REVISION | create
+eiei-mun-ecs-application | DesiredCount | literal | 0 | create
+eiei-mun-lambda-prototype | CodeBucket | env | LAMBDA_CODE_BUCKET | all
+eiei-mun-lambda-prototype | CodeKey | env | LAMBDA_CODE_KEY | all
+eiei-mun-lambda-prototype | CodeVersion | env | LAMBDA_CODE_VERSION | all
