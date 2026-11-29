@@ -113,11 +113,12 @@ jobs:
         if: needs.verify-source.outputs.service == 'LAMBDA'
         run: |
           set -euo pipefail
+          zip_basename="test"
           bucket=$(aws cloudformation describe-stacks --stack-name eiei-mun-s3-prototype \
             --query "Stacks[0].Outputs[?OutputKey=='BucketName'].OutputValue | [0]" --output text)
           [[ -n "$bucket" && "$bucket" != None ]] || { echo "S3 スタックのバケットが見つかりません。" >&2; exit 1; }
-          archive="$RUNNER_TEMP/test.zip"
-          key="lambda/hello-world/${archive##*/}"
+          archive="$RUNNER_TEMP/${zip_basename}.zip"
+          key="lambda/hello-world/${zip_basename}.zip"
           python3 -m zipfile -c "$archive" src/lambda/index.py
           version=$(aws s3api put-object --bucket "$bucket" --key "$key" --body "$archive" \
             --content-type application/zip --query VersionId --output text)
