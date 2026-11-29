@@ -5,16 +5,9 @@ on:
   pull_request:
     branches: [main]
     types: [closed]
-    # Keep these trigger paths aligned with depend.txt.
+    # Keep cfm/ limited to CloudFormation resources and supporting files.
     paths:
-      - '.github/workflows/cfm/vpc/**'
-      - '.github/workflows/cfm/s3/**'
-      - '.github/workflows/cfm/ec2.yml'
-      - '.github/workflows/cfm/ecs/**'
-      - 'Dockerfile'
-      - 'src/**'
-      - '.github/workflows/cfm/lamda.yaml'
-      - '.github/lambda/**'
+      - '.github/workflows/cfm/**'
 
 permissions:
   contents: read
