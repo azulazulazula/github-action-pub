@@ -1,0 +1,31 @@
+name: Child resource workflow (dummy)
+run-name: CloudFormation ${{ inputs.service_name }} request ${{ inputs.request_id }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      service_name:
+        description: 表示するサービス名
+        required: true
+        type: string
+      request_id:
+        description: 親リクエストID
+        required: true
+        type: string
+      phase:
+        description: 親から受け取る実行モード
+        type: string
+      source_sha:
+        description: 親から受け取るコミット SHA
+        type: string
+
+permissions: {}
+
+jobs:
+  echo-service:
+    runs-on: ubuntu-latest
+    steps:
+      - name: サービス名を表示
+        env:
+          SERVICE: ${{ inputs.service_name }}
+        run: echo "$SERVICE"
