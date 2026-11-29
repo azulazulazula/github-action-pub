@@ -18,7 +18,7 @@ on:
         options: [echo, preview, deploy]
         default: echo
       source_sha:
-        description: デプロイ対象のマージ済みコミット SHA
+        description: デプロイ対象のマージ済み SHA（省略時は選択した main のコミット）
         type: string
         required: false
 
@@ -61,7 +61,7 @@ jobs:
       - name: デプロイ対象が main の履歴にあることを確認
         id: source
         env:
-          SOURCE_SHA: ${{ inputs.source_sha }}
+          SOURCE_SHA: ${{ inputs.source_sha || github.sha }}
           SERVICE: ${{ inputs.service_name }}
         run: |
           set -euo pipefail
@@ -130,12 +130,151 @@ jobs:
             --query 'Stacks[0].{Status:StackStatus,Outputs:Outputs}' --output json
 
   provision-ecs:
+    name: Provision ECS foundation and service
+    runs-on: ubuntu-22.04
     needs: verify-source
     if: needs.verify-source.outputs.service == 'ECS'
+    concurrency:
+      group: deploy-ecs-application
+      cancel-in-progress: false
+    env:
+      AWS_REGION: ap-south-1
+      AWS_ACCOUNT_ID: '798452926315'
+      VPC_STACK: eiei-mun-vpc-prototype
+      ECS_APP_STACK: eiei-mun-ecs-application
+      ECS_INFRA_STACK: eiei-mun-ecs-infrastructure
+    environment: dev
     permissions:
       contents: read
       id-token: write
-    uses: ./.github/workflows/provision-ecs-infrastructure.yml
-    with:
-      request_id: ${{ inputs.request_id }}
-      source_sha: ${{ needs.verify-source.outputs.sha }}
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ needs.verify-source.outputs.sha }}
+          persist-credentials: false
+
+      - name: Configure AWS credentials
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+
+      - name: Read and verify VPC outputs
+        id: vpc
+        run: |
+          set -euo pipefail
+          VPC_STATUS=$(aws cloudformation describe-stacks \
+            --stack-name "$VPC_STACK" \
+            --query 'Stacks[0].StackStatus' \
+            --output text)
+          case "$VPC_STATUS" in
+            CREATE_COMPLETE|UPDATE_COMPLETE) ;;
+            *)
+              echo "VPC stack is not ready: $VPC_STATUS" >&2
+              exit 1
+              ;;
+          esac
+
+          VPC_ID=$(aws cloudformation describe-stacks \
+            --stack-name "$VPC_STACK" \
+            --query "Stacks[0].Outputs[?OutputKey=='VpcId'].OutputValue | [0]" \
+            --output text)
+          PUBLIC_SUBNET_ID=$(aws cloudformation describe-stacks \
+            --stack-name "$VPC_STACK" \
+            --query "Stacks[0].Outputs[?OutputKey=='PublicSubnetId'].OutputValue | [0]" \
+            --output text)
+          test "$VPC_ID" != "None"
+          test "$PUBLIC_SUBNET_ID" != "None"
+          echo "vpc_id=$VPC_ID" >> "$GITHUB_OUTPUT"
+          echo "public_subnet_id=$PUBLIC_SUBNET_ID" >> "$GITHUB_OUTPUT"
+
+      - name: Validate and provision ECS foundation
+        id: foundation
+        env:
+          VPC_ID: ${{ steps.vpc.outputs.vpc_id }}
+        run: |
+          set -euo pipefail
+          aws cloudformation validate-template \
+            --template-body file://.github/workflows/cfm/ecs/ecs-infrastructure.yml
+          aws cloudformation deploy \
+            --template-file .github/workflows/cfm/ecs/ecs-infrastructure.yml \
+            --stack-name "$ECS_INFRA_STACK" \
+            --parameter-overrides VpcId="$VPC_ID" \
+            --no-fail-on-empty-changeset
+
+      - name: Provision ECS service
+        id: service
+        env:
+          PUBLIC_SUBNET_ID: ${{ steps.vpc.outputs.public_subnet_id }}
+        run: |
+          set -euo pipefail
+
+          foundation=$(aws cloudformation describe-stacks --stack-name "$ECS_INFRA_STACK" \
+            --query 'Stacks[0].Outputs' --output json)
+          cluster=$(jq -er '.[] | select(.OutputKey == "ClusterArn").OutputValue' <<<"$foundation")
+          security_group=$(jq -er '.[] | select(.OutputKey == "SecurityGroupId").OutputValue' <<<"$foundation")
+          log_group=$(jq -er '.[] | select(.OutputKey == "LogGroupName").OutputValue' <<<"$foundation")
+          parameters=(
+            "ClusterArn=$cluster"
+            "SecurityGroupId=$security_group"
+            "LogGroupName=$log_group"
+            "PublicSubnetId=$PUBLIC_SUBNET_ID"
+          )
+
+          initial=false
+          if stack_status=$(aws cloudformation describe-stacks --stack-name "$ECS_APP_STACK" \
+            --query 'Stacks[0].StackStatus' --output text 2>&1); then
+            case "$stack_status" in
+              REVIEW_IN_PROGRESS) initial=true ;;
+              CREATE_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE) ;;
+              *) echo "ECS service stack is not ready: $stack_status" >&2; exit 1 ;;
+            esac
+          elif [[ "$stack_status" == *"ValidationError"* && "$stack_status" == *"Stack with id $ECS_APP_STACK does not exist"* ]]; then
+            initial=true
+          else
+            echo "$stack_status" >&2
+            exit 1
+          fi
+
+          if [[ "$initial" == true ]]; then
+            # With zero tasks, ECS has no image to pull.
+            bootstrap_image=public.ecr.aws/docker/library/busybox:1.37
+            parameters+=(
+              "ImageUri=$bootstrap_image"
+              "BaseImage=$bootstrap_image"
+              "SourceRevision=$(git rev-parse HEAD)"
+              "DesiredCount=0"
+            )
+          fi
+
+          template=.github/workflows/cfm/ecs/ecs-application.yml
+          aws cloudformation validate-template --template-body "file://$template"
+          aws cloudformation deploy --template-file "$template" --stack-name "$ECS_APP_STACK" \
+            --parameter-overrides "${parameters[@]}" --no-fail-on-empty-changeset
+
+          service=$(aws cloudformation describe-stacks --stack-name "$ECS_APP_STACK" \
+            --query "Stacks[0].Outputs[?OutputKey=='ServiceName'].OutputValue | [0]" --output text)
+          deployment=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
+            --query 'services[0].{controller:deploymentController.type,strategy:deploymentConfiguration.strategy,bakeMinutes:deploymentConfiguration.bakeTimeInMinutes,desiredCount:desiredCount,runningCount:runningCount}' \
+            --output json)
+          if ! jq -e --argjson initial "$initial" '
+            .controller == "ECS" and .strategy == "BLUE_GREEN" and .bakeMinutes == 3
+            and (if $initial then .desiredCount == 0 and .runningCount == 0 else true end)
+          ' <<<"$deployment" >/dev/null; then
+            echo "Unexpected ECS service settings: $deployment" >&2
+            exit 1
+          fi
+          echo "ECS service is ready: $service / Blue/Green / bake time 3 minutes" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Show CloudFormation failure events
+        if: failure() && (steps.foundation.outcome == 'failure' || steps.service.outcome == 'failure')
+        env:
+          FAILED_STACK: ${{ steps.foundation.outcome == 'failure' && env.ECS_INFRA_STACK || env.ECS_APP_STACK }}
+        run: |
+          if ! aws cloudformation describe-stack-events --stack-name "$FAILED_STACK" \
+            --query 'StackEvents[?ends_with(ResourceStatus, `_FAILED`)] | [:10].[Timestamp,LogicalResourceId,ResourceType,ResourceStatusReason]' \
+            --output table; then
+            echo "::warning::Could not read CloudFormation failure events for $FAILED_STACK"
+          fi
