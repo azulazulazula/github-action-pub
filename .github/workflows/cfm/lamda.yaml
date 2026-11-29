@@ -33,6 +33,7 @@ Resources:
         why: Allows the function to write only to its own CloudWatch log group.
     Properties:
       RoleName: !Sub '${AWS::StackName}-execution'
+      PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/DenkaHelloWorldLambdaExecutionBoundary'
       AssumeRolePolicyDocument:
         Version: '2012-10-17'
         Statement:

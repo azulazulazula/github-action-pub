@@ -95,7 +95,7 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          role-to-assume: ${{ needs.verify-source.outputs.service == 'LAMBDA' && 'arn:aws:iam::798452926315:role/denka-role' || 'arn:aws:iam::798452926315:role/ra-men-role' }}
           aws-region: ap-south-1
           allowed-account-ids: "798452926315"
 
