@@ -70,7 +70,7 @@ jobs:
           git merge-base --is-ancestor "$SOURCE_SHA" HEAD \
             || { echo "指定コミットは main の履歴にありません。" >&2; exit 1; }
           case "${SERVICE^^}" in
-            S3|VPC|EC2|ECS) ;;
+            S3|VPC|EC2|ECS|LAMBDA) ;;
             *) echo "未対応のサービスです: $SERVICE" >&2; exit 1 ;;
           esac
           echo "sha=$SOURCE_SHA" >> "$GITHUB_OUTPUT"
@@ -95,7 +95,7 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          role-to-assume: ${{ needs.verify-source.outputs.service == 'LAMBDA' && 'arn:aws:iam::798452926315:role/denka-role' || 'arn:aws:iam::798452926315:role/ra-men-role' }}
           aws-region: ap-south-1
           allowed-account-ids: "798452926315"
 
@@ -105,9 +105,25 @@ jobs:
         run: |
           set -euo pipefail
           parameters=()
+          capabilities=()
           case "$SERVICE" in
             S3) template=.github/workflows/cfm/s3/s3.yml ;;
             VPC) template=.github/workflows/cfm/vpc/vpc.yml ;;
+            LAMBDA)
+              template=.github/workflows/cfm/lamda.yaml
+              bucket=$(aws cloudformation describe-stacks --stack-name eiei-mun-s3-prototype \
+                --query "Stacks[0].Outputs[?OutputKey=='BucketName'].OutputValue | [0]" --output text)
+              [[ -n "$bucket" && "$bucket" != None ]] || { echo "S3 スタックのバケットが見つかりません。" >&2; exit 1; }
+              archive="$RUNNER_TEMP/hello-world.zip"
+              python3 -m zipfile -c "$archive" .github/lambda/hello-world/index.py
+              key="lambda/hello-world/test.zip"
+              version=$(aws s3api put-object --bucket "$bucket" --key "$key" --body "$archive" \
+                --content-type application/zip --query VersionId --output text)
+              [[ -n "$version" && "$version" != None && "$version" != null ]] \
+                || { echo "Lambda ZIP の S3 VersionId が取得できません。" >&2; exit 1; }
+              parameters=(--parameter-overrides "CodeBucket=$bucket" "CodeKey=$key" "CodeVersion=$version")
+              capabilities=(--capabilities CAPABILITY_NAMED_IAM)
+              ;;
             EC2)
               template=.github/workflows/cfm/ec2.yml
               vpc_stack=$(aws cloudformation describe-stacks --stack-name eiei-mun-vpc-prototype)
@@ -125,7 +141,7 @@ jobs:
           stack="eiei-mun-${SERVICE,,}-prototype"
           aws cloudformation validate-template --template-body "file://$template"
           aws cloudformation deploy --stack-name "$stack" --template-file "$template" \
-            --no-fail-on-empty-changeset "${parameters[@]}"
+            --no-fail-on-empty-changeset "${parameters[@]}" "${capabilities[@]}"
           aws cloudformation describe-stacks --stack-name "$stack" \
             --query 'Stacks[0].{Status:StackStatus,Outputs:Outputs}' --output json
 
