@@ -116,7 +116,7 @@ jobs:
               [[ -n "$bucket" && "$bucket" != None ]] || { echo "S3 スタックのバケットが見つかりません。" >&2; exit 1; }
               archive="$RUNNER_TEMP/hello-world.zip"
               python3 -m zipfile -c "$archive" .github/lambda/hello-world/index.py
-              key="lambda/hello-world/$(git rev-parse HEAD).zip"
+              key="lambda/hello-world/test.zip"
               version=$(aws s3api put-object --bucket "$bucket" --key "$key" --body "$archive" \
                 --content-type application/zip --query VersionId --output text)
               [[ -n "$version" && "$version" != None && "$version" != null ]] \
