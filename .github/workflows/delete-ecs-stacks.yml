@@ -1,4 +1,4 @@
-name: ECS スタックの削除
+name: スタックの削除
 
 on:
   workflow_dispatch:
