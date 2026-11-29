@@ -7,7 +7,7 @@ ECS | .github/workflows/cfm/ecs/**,src/ecs/** | VPC
 LAMBDA | .github/workflows/cfm/lamda.yaml,src/lambda/** | S3
 
 # スタック定義。同じサービスのスタックは上から順に適用する。
-# サービス | スタック名の接尾辞（不要なら -） | テンプレート | IAM capability（不要なら -） | デプロイロール | 同時実行グループ
+# サービス | 複数スタックがある場合の接尾辞（不要なら -） | テンプレート | IAM capability（不要なら -） | デプロイロール | 同時実行グループ
 [stacks]
 VPC | - | .github/workflows/cfm/vpc/vpc.yml | - | ra-men-role | deploy-vpc-prototype
 S3 | - | .github/workflows/cfm/s3/s3.yml | - | ra-men-role | deploy-s3-prototype
