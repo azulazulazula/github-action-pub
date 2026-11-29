@@ -246,6 +246,7 @@ jobs:
             --stack-name "$ECS_APP_STACK" \
             --parameter-overrides \
               ImageUri="$IMAGE_URI" \
+              DesiredCount=1 \
               BaseImage="$BASE_IMAGE" \
               SourceRevision="$SOURCE_REVISION" \
               ClusterArn="$CLUSTER_ARN" \
@@ -266,6 +267,15 @@ jobs:
           test "$ECS_SERVICE" != "None"
 
           aws ecs wait services-stable --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE"
+
+          deployment=$(aws ecs describe-services --cluster "$ECS_CLUSTER" --services "$ECS_SERVICE" \
+            --query 'services[0].{controller:deploymentController.type,strategy:deploymentConfiguration.strategy,bakeMinutes:deploymentConfiguration.bakeTimeInMinutes}' \
+            --output json)
+          if ! jq -e '.controller == "ECS" and .strategy == "BLUE_GREEN" and .bakeMinutes == 3' <<<"$deployment" >/dev/null; then
+            echo "ECS のデプロイ設定が想定と一致しません: $deployment" >&2
+            exit 1
+          fi
+          echo "ECS Blue/Green（ベイク時間 3 分）を確認しました。" | tee -a "$GITHUB_STEP_SUMMARY"
 
           TASK_ARN=$(aws ecs list-tasks \
             --cluster "$ECS_CLUSTER" \

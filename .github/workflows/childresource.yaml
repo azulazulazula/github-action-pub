@@ -139,14 +139,3 @@ jobs:
     with:
       request_id: ${{ inputs.request_id }}
       source_sha: ${{ needs.verify-source.outputs.sha }}
-
-  deploy-ecs:
-    needs: [verify-source, provision-ecs]
-    if: needs.verify-source.outputs.service == 'ECS'
-    permissions:
-      contents: read
-      id-token: write
-    uses: ./.github/workflows/deploy-ecs-application.yml
-    with:
-      request_id: ${{ inputs.request_id }}
-      source_sha: ${{ needs.verify-source.outputs.sha }}
