@@ -1,111 +1,38 @@
-# 親・共通子ワークフロー設計書
+# PR から後続ワークフローまでの処理
 
-## 1. 目的
+対象は main のコミット 33822b4。サービスの追加方法は [depend.txt の使い方](depend-txt-guide.md) を参照してください。
 
-プルリクエストの承認、または手動実行を入口として、変更されたAWSサービスを判定し、depend.txt に定義された依存関係と順序に従って、共通の子ワークフローをサービスごとに順次呼び出す。
+## PR の承認とマージ
 
-現在の子ワークフローは、呼び出されたサービス名をログに表示する検証用である。将来、サービスごとのCloudFormation処理などに置き換える場合も、親側の変更検知・順序制御・共通子ワークフロー呼び出しの形を維持する。
+現行の親ワークフローが後続処理を許可する条件は、main 宛ての対象 PR がマージ済みであることです。PR の承認をマージの必須条件にするには、GitHub 側で main のブランチ保護またはルールセットを設定します。2026年11月30日の確認では、main のブランチ保護は無効で、適用中のルールセットはありませんでした。
 
-## 2. 対象ファイル
+## 親ワークフローの起動条件
 
-| ファイル | 役割 |
-| --- | --- |
-| .github/workflows/parent.yaml | 起動条件を受け、差分判定、計画作成、順次ディスパッチを行う親ワークフロー |
-| .github/workflows/childresource.yaml | サービス名とリクエストIDを入力で受け取る共通子ワークフロー |
-| .github/scripts/create-resource-plan.py | depend.txt と変更ファイル一覧から対象サービスと実行順を生成する |
-| depend.txt | サービス名、監視対象パス、依存サービスを宣言する |
+5〜11行目の branches・types・paths により、main 宛ての PR が閉じられ、指定パスに変更があるときに起動します。20行目の merged 条件により、マージ済みの PR だけが後続ジョブに進みます。[起動条件とジョブ条件](https://github.com/azulazulazula/github-action-pub/blob/33822b4/.github/workflows/parent2.yaml#L4-L20)
 
-## 3. 起動条件
+~~~yaml
+on:
+  pull_request:
+    branches: [main]
+    types: [closed]
+    paths:
+      - '.github/workflows/cfm/**'
+      - 'src/**'
 
-### プルリクエスト承認
-
-parent.yaml は pull_request_review の submitted イベントで起動する。ジョブは次の条件を満たす場合だけ実行する。
-
-- レビュー結果が approved
-- プルリクエストのベースブランチが main
-
-レビューコメントや変更要求では、親ジョブは実行されない。PR作成時点では実行せず、承認を実行タイミングとする。
-
-差分はイベントに含まれるベースSHAとPRのヘッドSHAの間で取得する。対象ブランチにはPRのベースブランチを使う。
-
-### 手動実行
-
-workflow_dispatch から起動する。入力 compare_to を差分比較の基準ブランチとして使い、実行中のコミットとの差分から対象サービスを決める。対象ブランチは手動実行時のブランチである。
-
-## 4. 処理フロー
-
-1. 親ワークフローが起動する。
-2. イベント種別に応じて差分比較のベースSHA、ヘッドSHA、子ワークフローの実行ブランチを決める。
-3. Gitの差分から変更ファイル一覧を作成する。
-4. create-resource-plan.py が depend.txt を読み込み、監視パスに一致するサービスを選ぶ。
-5. 変更されたサービスを起点に、依存するサービスを実行対象へ加える。
-6. 依存関係を守り、depend.txt の記載順を保って実行順を決める。
-7. 親が実行計画のサービスを先頭から1件ずつ childresource.yaml に渡し、子の完了を待ってから次のサービスを呼び出す。
-8. 子ワークフローは受け取ったサービス名をログに出す。
-
-~~~mermaid
-sequenceDiagram
-    actor User as 利用者
-    participant GH as GitHub Actions
-    participant Parent as parent.yaml
-    participant Planner as create-resource-plan.py
-    participant Manifest as depend.txt
-    participant Child as childresource.yaml
-
-    User->>GH: PRを承認 / 手動実行
-    GH->>Parent: 起動イベント
-    Parent->>Parent: 変更ファイル一覧を作成
-    Parent->>Planner: manifest + 変更ファイル
-    Planner->>Manifest: サービス定義を読む
-    Planner-->>Parent: execution_order
-    loop 実行計画の各サービスを順番に
-        Parent->>Child: service_name, request_id
-        Child-->>Parent: サービス名をログに表示して完了
-    end
+jobs:
+  dispatch-in-order:
+    if: github.event.pull_request.merged == true
 ~~~
 
-## 5. 親と子の責務
+対象パスに変更があっても、マージせずに閉じた PR ではジョブがスキップされます。PR の作成やレビュー承認だけでは後続ジョブは実行されません。
 
-### 親ワークフロー
+## マージ後の処理
 
-- 起動条件の制御
-- PRまたは手動実行の差分取得
-- 実行計画の生成と表示
-- 共通子ワークフローの逐次呼び出し
-- 子ワークフローの完了待ちと失敗の伝播
+| 行 | コードと処理 |
+| --- | --- |
+| [24〜27行目](https://github.com/azulazulazula/github-action-pub/blob/33822b4/.github/workflows/parent2.yaml#L24-L27) | checkout の ref に pull_request.merge_commit_sha を指定し、反映済みのコミットを取得する。 |
+| [29〜40行目](https://github.com/azulazulazula/github-action-pub/blob/33822b4/.github/workflows/parent2.yaml#L29-L40) | PR の変更ファイルを取得し、create-resource-plan.py に depend.txt と変更パスを渡す。直接変更されたサービスの中で依存順を計算する。 |
+| [45〜46行目](https://github.com/azulazulazula/github-action-pub/blob/33822b4/.github/workflows/parent2.yaml#L45-L46)・[63〜67行目](https://github.com/azulazulazula/github-action-pub/blob/33822b4/.github/workflows/parent2.yaml#L63-L67) | gh workflow run で子を1サービスずつ起動する。対象ブランチは PR のベースである main。サービス名、リクエスト ID、phase=deploy、マージ済み SHA を渡す。 |
+| [69〜90行目](https://github.com/azulazulazula/github-action-pub/blob/33822b4/.github/workflows/parent2.yaml#L69-L90) | リクエスト ID を含む実行名で子を特定し、gh run watch --exit-status で待つ。子の実行 URL と成否を1行で出力し、成功時は次の子、失敗時は親ジョブを終了コード1で止める。 |
 
-親はサービスごとの個別分岐を持たない。サービス一覧や監視パス、依存関係をワークフロー内に重複して書かず、depend.txt と計画生成プログラムを利用する。
-
-### 共通子ワークフロー
-
-- service_name と request_id を入力として受け取る
-- 現在はサービス名をログに表示する
-- 将来はサービス名に対応する処理を実行する共通の入口となる
-
-子は親から渡された1サービスを処理する。複数サービスの並び替えは親側の計画生成で完了している。
-
-## 6. 順次実行の意味
-
-「順次echo」ではなく、「共通子ワークフローをサービス単位で順次呼び出す」設計である。
-
-親は各サービス名を自身のステップで出力するだけではない。各サービスについて gh workflow run childresource.yaml 相当のディスパッチを行い、該当する子の完了後に次のサービスへ進む。現時点では子の処理内容がechoなので、子ログにサービス名が表示される。
-
-## 7. 実行例
-
-現在の depend.txt の設定で、S3の監視対象ファイルだけが変更された場合:
-
-- 計画対象: S3
-- 起動する子: childresource.yaml を1回
-- 子のログ: S3
-
-VPCの監視対象ファイルが変更された場合:
-
-- 計画対象: VPC、EC2、ECS
-- 実行順: depend.txt の依存関係と宣言順に従う
-- 子: サービスごとに共通ワークフローを1回ずつ順番に起動
-
-監視対象外のファイルだけが変更された場合、実行計画は空になり、子ワークフローは起動しない。
-
-## 8. 今後の処理追加時の方針
-
-現時点の子はechoのみで、AWSリソースの作成・更新は行わない。CloudFormationなどを実行するよう変更する場合は、共通子ワークフローの中でサービス名から対象テンプレートや処理を解決する。AWS更新を加える変更では、対象スタック、権限、入力値、失敗時の扱いを別途設計する。
+現在は [53行目](https://github.com/azulazulazula/github-action-pub/blob/33822b4/.github/workflows/parent2.yaml#L53) が childresource_dummy.yaml を指定しているため、子はサービス名を表示します。共通の本番子は childresource.yaml で、サービスに対応するスタックを CloudFormation で順次適用します。
