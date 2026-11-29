@@ -1,163 +1,79 @@
 name: Parent resource workflow v2
-run-name: Parent resource workflow v2 ${{ github.event_name }} ${{ github.run_id }}-${{ github.run_attempt }}
+run-name: Parent resource workflow v2 PR #${{ github.event.pull_request.number }}
 
 on:
-  # PR作成・更新後に、承認前の事前処理を開始します。
   pull_request:
-    branches:
-      - main
-    types:
-      - opened
-      - synchronize
-      - reopened
-  # main宛てPRの承認後に、後処理を開始します。
-  pull_request_review:
-    types:
-      - submitted
+    branches: [main]
+    types: [closed]
 
 permissions:
   contents: read
+  pull-requests: read
   actions: write
 
 jobs:
-  plan-and-dispatch:
-    if: github.event_name == 'pull_request' || (github.event_name == 'pull_request_review' && github.event.review.state == 'approved' && github.event.review.commit_id == github.event.pull_request.head.sha && github.event.pull_request.base.ref == 'main')
-    name: 差分を計画し、共通子ワークフローを順次実行
+  dispatch-in-order:
+    if: github.event.pull_request.merged == true
+    name: マージ後に依存順で子を実行
     runs-on: ubuntu-latest
     steps:
-      - name: PRベース側の信頼できる定義をチェックアウト
+      - name: マージ済みコミットをチェックアウト
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.event.pull_request.base.sha }}
-          fetch-depth: 0
+          ref: ${{ github.event.pull_request.merge_commit_sha }}
 
-      - name: 実行対象を計画
-        id: plan
+      - name: depend.txt から実行順を決定
         env:
-          PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-          PR_BASE_REF: ${{ github.event.pull_request.base.ref }}
+          GH_TOKEN: ${{ github.token }}
           PR_NUMBER: ${{ github.event.pull_request.number }}
-        shell: bash
         run: |
           set -euo pipefail
-
-          # PRブランチのマニフェストはデータとして読むだけにし、計画生成コードはベース側の信頼できる版を使います。
-          git fetch --no-tags origin "refs/pull/$PR_NUMBER/head"
-          git show "$PR_HEAD_SHA:depend.txt" > "$RUNNER_TEMP/depend.txt"
-
-          # PR作成・更新とPR承認は別々のイベント実行です。
-          # どちらも同じPRのベースSHAとヘッドSHAから同じ対象サービスを計画します。
-          base_sha="$PR_BASE_SHA"
-          head_sha="$PR_HEAD_SHA"
-          target_ref="$PR_BASE_REF"
-
-          if [[ "$GITHUB_EVENT_NAME" == "pull_request" ]]; then
-            phase="prepare"
-            phase_label="承認前の事前処理"
-          else
-            phase="apply"
-            phase_label="承認後の後処理"
-          fi
-
-          git diff --name-only "$base_sha" "$head_sha" > "$RUNNER_TEMP/changed-files.txt"
+          gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR_NUMBER/files?per_page=100" \
+            --jq '.[] | .filename, (.previous_filename // empty)' > "$RUNNER_TEMP/changed-files.txt"
           python .github/scripts/create-resource-plan.py \
-            --manifest "$RUNNER_TEMP/depend.txt" \
+            --manifest depend.txt \
             --changed-files "$RUNNER_TEMP/changed-files.txt" \
             --output "$RUNNER_TEMP/resource-plan.json"
 
-          plan_file="$RUNNER_TEMP/resource-plan.json"
-          has_changes=$(jq -r '(.execution_order | length) > 0' "$plan_file")
-          echo "has_changes=$has_changes" >> "$GITHUB_OUTPUT"
-          changed_services=$(jq -r '.changed_services | join(",")' "$plan_file")
-          echo "changed_services=$changed_services" >> "$GITHUB_OUTPUT"
-          echo "phase=$phase" >> "$GITHUB_OUTPUT"
-          echo "phase_label=$phase_label" >> "$GITHUB_OUTPUT"
-          echo "target_ref=$target_ref" >> "$GITHUB_OUTPUT"
-          echo "plan_file=$plan_file" >> "$GITHUB_OUTPUT"
-
-          {
-            echo "## $phase_label"
-            echo
-            echo "対象PR: #$PR_NUMBER"
-            echo "対象コミット: $head_sha"
-            echo
-            echo "変更ファイル:"
-            if [[ -s "$RUNNER_TEMP/changed-files.txt" ]]; then
-              sed 's/^/- /' "$RUNNER_TEMP/changed-files.txt"
-            else
-              echo "- (なし)"
-            fi
-            echo
-            echo "順次処理するサービス:"
-            if [[ "$has_changes" == "true" ]]; then
-              jq -r '.execution_order[] | "- " + .' "$plan_file"
-            else
-              echo "- 対象なし。共通子ワークフローは起動しません。"
-            fi
-          } >> "$GITHUB_STEP_SUMMARY"
-
-      - name: 対象サービスごとに共通子ワークフローを起動し、完了を待つ
-        if: steps.plan.outputs.has_changes == 'true'
+      - name: 子を呼び出し、完了後に次へ進む
         env:
           GH_TOKEN: ${{ github.token }}
-          TARGET_REF: ${{ steps.plan.outputs.target_ref }}
-          PLAN_FILE: ${{ steps.plan.outputs.plan_file }}
-          CHANGED_SERVICES: ${{ steps.plan.outputs.changed_services }}
-          PHASE: ${{ steps.plan.outputs.phase }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-          SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
-        shell: bash
+          TARGET_REF: ${{ github.event.pull_request.base.ref }}
         run: |
           set -euo pipefail
+          jq -er '.execution_order | if type == "array" then join("\n") else error("invalid execution order") end' \
+            "$RUNNER_TEMP/resource-plan.json" > "$RUNNER_TEMP/services.txt"
 
-          mapfile -t services < <(jq -r '.execution_order[]' "$PLAN_FILE")
+          workflow=childresource.yaml
           index=0
-          for service in "${services[@]}"; do
-            service_display=$(printf '%s' "$service" | tr '[:lower:]' '[:upper:]')
-            workflow_file="childresource.yaml"
-            workflow_path=".github/workflows/$workflow_file"
-            if [[ ! -f "$workflow_path" ]]; then
-              echo "共通子ワークフローが見つかりません: $workflow_path" >&2
-              exit 1
-            fi
-
+          while IFS= read -r service; do
+            [[ -n "$service" ]] || continue
+            service=${service^^}
             index=$((index + 1))
             request_id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$index"
-            expected_title="Resource $service_display $PHASE request $request_id"
+            expected_title="Change Set $service request $request_id"
 
-            echo "共通子ワークフローを起動します: $service_display ($PHASE)"
-            gh workflow run "$workflow_file" \
-              --ref "$TARGET_REF" \
-              --field "service_name=$service_display" \
+            gh workflow run "$workflow" --ref "$TARGET_REF" \
+              --field "service_name=$service" \
               --field "request_id=$request_id" \
-              --field "phase=$PHASE" \
-              --field "pull_request_number=$PR_NUMBER" \
-              --field "source_sha=$SOURCE_SHA" \
-              --field "changed_services=$CHANGED_SERVICES"
+              --field "phase=preview"
 
-            # 起動直後は実行一覧への反映に時間がかかることがあるため、最大約1分間ポーリングして実行IDを取得します。
             child_run_id=""
             for attempt in {1..30}; do
-              child_run_id=$(gh run list \
-                --workflow "$workflow_file" \
-                --branch "$TARGET_REF" \
-                --event workflow_dispatch \
-                --limit 50 \
-                --json databaseId,displayTitle \
-                | jq -r --arg title "$expected_title" '.[] | select(.displayTitle == $title) | .databaseId' \
-                | head -n 1)
-
-              if [[ -n "$child_run_id" ]]; then
-                break
-              fi
+              child_run_id=$(gh run list --workflow "$workflow" --branch "$TARGET_REF" \
+                --event workflow_dispatch --limit 50 --json databaseId,displayTitle \
+                | jq -r --arg title "$expected_title" 'map(select(.displayTitle == $title))[0].databaseId // empty')
+              [[ -z "$child_run_id" ]] || break
               sleep 2
             done
-
             if [[ -z "$child_run_id" ]]; then
-              echo "子ワークフローの実行IDを取得できません: $request_id" >&2
+              echo "子ワークフローの実行が見つかりません: $expected_title" >&2
               exit 1
             fi
 
             gh run watch "$child_run_id" --exit-status --interval 2
-          done
+          done < "$RUNNER_TEMP/services.txt"
+
+          if [[ "$index" == 0 ]]; then
+            echo "対象サービスなし"
+          fi
