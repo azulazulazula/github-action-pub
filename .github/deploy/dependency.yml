@@ -26,10 +26,10 @@ resources:
     paths:
       - .github/workflows/cfm/ecs/ecs-infrastructure.yml
       - .github/workflows/cfm/ecs-codebuild/**
-      - .github/workflows/provision-ecs-infrastructure.yml
+      - .github/workflows/childresource.yaml
     depends_on:
       - vpc
-    workflow: .github/workflows/provision-ecs-infrastructure.yml
+    workflow: .github/workflows/childresource.yaml
     template: .github/workflows/cfm/ecs/ecs-infrastructure.yml
 
   ecs-application:
