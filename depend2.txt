@@ -4,7 +4,7 @@
 VPC | eiei-mun-vpc-prototype | .github/workflows/cfm/vpc/vpc.yml | - | ra-men-role | deploy-vpc-prototype
 S3 | eiei-mun-s3-prototype | .github/workflows/cfm/s3/s3.yml | - | ra-men-role | deploy-s3-prototype
 EC2 | eiei-mun-ec2-prototype | .github/workflows/cfm/ec2.yml | - | ra-men-role | deploy-ec2-prototype
-ECS | eiei-mun-ecs-infrastructure | .github/workflows/cfm/ecs/ecs-infrastructure.yml | CAPABILITY_NAMED_IAM | ra-men-role | deploy-ecs-application
+ECS | eiei-mun-ecs-infrastructure | .github/workflows/cfm/ecs/ecs-infrastructure.yml | - | ra-men-role | deploy-ecs-application
 ECS | eiei-mun-ecs-application | .github/workflows/cfm/ecs/ecs-application.yml | - | ra-men-role | deploy-ecs-application
 LAMBDA | eiei-mun-lambda-prototype | .github/workflows/cfm/lamda.yaml | CAPABILITY_NAMED_IAM | denka-role | deploy-lambda-prototype
 
@@ -26,7 +26,7 @@ eiei-mun-ecs-application | PublicSubnetId | stack-output | eiei-mun-vpc-prototyp
 eiei-mun-ecs-application | BlueTargetGroupArn | stack-output | eiei-mun-ecs-infrastructure:BlueTargetGroupArn | all
 eiei-mun-ecs-application | GreenTargetGroupArn | stack-output | eiei-mun-ecs-infrastructure:GreenTargetGroupArn | all
 eiei-mun-ecs-application | ProductionListenerRuleArn | stack-output | eiei-mun-ecs-infrastructure:ProductionListenerRuleArn | all
-eiei-mun-ecs-application | LoadBalancerRoleArn | stack-output | eiei-mun-ecs-infrastructure:LoadBalancerRoleArn | all
+eiei-mun-ecs-application | LoadBalancerRoleArn | literal | arn:aws:iam::798452926315:role/eiei-mun-ecs-infrastructure-alb | all
 eiei-mun-ecs-application | ImageUri | literal | public.ecr.aws/docker/library/busybox:1.37 | create
 eiei-mun-ecs-application | BaseImage | literal | public.ecr.aws/docker/library/busybox:1.37 | create
 eiei-mun-ecs-application | SourceRevision | env | SOURCE_REVISION | create

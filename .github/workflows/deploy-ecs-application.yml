@@ -146,6 +146,15 @@ jobs:
             --query 'repositories[0].repositoryUri' \
             --output text
 
+          ALB_DNS=$(aws cloudformation describe-stacks \
+            --stack-name "$ECS_INFRA_STACK" \
+            --query "Stacks[0].Outputs[?OutputKey=='LoadBalancerDnsName'].OutputValue | [0]" \
+            --output text)
+          if [[ -z "$ALB_DNS" || "$ALB_DNS" == None ]]; then
+            echo "Apply the ECS infrastructure CloudFormation stack before deploying the image." >&2
+            exit 1
+          fi
+
           PROJECT_NAME=$(aws codebuild batch-get-projects \
             --names "$CODEBUILD_PROJECT" \
             --query 'projects[0].name' \

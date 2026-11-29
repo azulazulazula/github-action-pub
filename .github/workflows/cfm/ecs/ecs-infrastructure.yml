@@ -120,6 +120,7 @@ Resources:
   HelloWorldLoadBalancer:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
     Properties:
+      Name: eiei-mun-ecs-alb
       Type: application
       Scheme: internet-facing
       SecurityGroups:
@@ -131,6 +132,7 @@ Resources:
   BlueTargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
     Properties:
+      Name: eiei-mun-ecs-blue
       VpcId: !Ref VpcId
       TargetType: ip
       Protocol: HTTP
@@ -142,6 +144,7 @@ Resources:
   GreenTargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
     Properties:
+      Name: eiei-mun-ecs-green
       VpcId: !Ref VpcId
       TargetType: ip
       Protocol: HTTP
@@ -182,23 +185,6 @@ Resources:
               - TargetGroupArn: !Ref GreenTargetGroup
                 Weight: 0
 
-  LoadBalancerInfrastructureRole:
-    Type: AWS::IAM::Role
-    Metadata:
-      com.aws.cloudformation.Context:
-        why: Lets the ECS service scheduler register its targets and switch traffic between revisions.
-    Properties:
-      RoleName: !Sub '${AWS::StackName}-alb'
-      AssumeRolePolicyDocument:
-        Version: '2012-10-17'
-        Statement:
-          - Effect: Allow
-            Principal:
-              Service: ecs.amazonaws.com
-            Action: sts:AssumeRole
-      ManagedPolicyArns:
-        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonECSInfrastructureRolePolicyForLoadBalancers'
-
 Outputs:
   ClusterName:
     Description: ECS cluster name for application deployment.
@@ -223,7 +209,5 @@ Outputs:
     Value: !Ref GreenTargetGroup
   ProductionListenerRuleArn:
     Value: !Ref ProductionListenerRule
-  LoadBalancerRoleArn:
-    Value: !GetAtt LoadBalancerInfrastructureRole.Arn
   LoadBalancerDnsName:
     Value: !GetAtt HelloWorldLoadBalancer.DNSName
