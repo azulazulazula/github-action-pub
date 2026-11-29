@@ -14,7 +14,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 125
-    environment: ${{ github.event_name == 'schedule' && 'dev' || 'prod' }}
+    environment: dev
     concurrency:
       group: deploy-ecs-application
       cancel-in-progress: false
