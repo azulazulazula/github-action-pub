@@ -1,4 +1,4 @@
-"""Create or update a CloudFormation stack and wait for AWS to confirm success."""
+"""Resolve the deployment plan and CloudFormation CLI parameters."""
 
 from __future__ import annotations
 
@@ -128,18 +128,15 @@ def resolve_parameters(manifest: Path, name: str, creating: bool) -> dict[str, s
     return desired
 
 
-def apply_stack(
-    name: str, template: str, overrides: list[str], capability: str | None, manifest: Path | None = None,
-):
-    stack = find_stack(name)
-    if stack and stack["StackStatus"] == "REVIEW_IN_PROGRESS":
-        raise RuntimeError(f"{name} is an unexecuted Change Set placeholder. Review it before retrying.")
-    desired = resolve_parameters(manifest, name, stack is None) if manifest else {}
+def stack_parameters(name: str, template: str, overrides: list[str], manifest: Path, stack):
+    desired = resolve_parameters(manifest, name, stack is None)
+    explicit = {}
     for override in overrides:
         key, separator, value = override.partition("=")
-        if not key or not separator or key in desired:
+        if not key or not separator or key in explicit:
             raise ValueError(f"Invalid or duplicate stack parameter: {key}")
-        desired[key] = value
+        explicit[key] = value
+    desired.update(explicit)
 
     body = f"file://{template}"
     schema = aws("validate-template", "--template-body", body)
@@ -149,51 +146,14 @@ def apply_stack(
         raise ValueError(f"Parameters not declared in {template}: {', '.join(sorted(unknown_keys))}")
 
     parameters = [{"ParameterKey": key, "ParameterValue": value} for key, value in desired.items()]
-    if stack is None:
-        operation = "create-stack"
-        waiter = "stack-create-complete"
-        success = "CREATE_COMPLETE"
-    else:
-        operation = "update-stack"
-        waiter = "stack-update-complete"
-        success = "UPDATE_COMPLETE"
+    if stack is not None:
         previous = {parameter["ParameterKey"] for parameter in stack.get("Parameters", [])}
         parameters.extend(
             {"ParameterKey": key, "UsePreviousValue": True}
             for key in sorted((previous & template_keys) - desired.keys())
         )
 
-    args = [operation, "--stack-name", name, "--template-body", body]
-    if parameters:
-        args.extend(["--parameters", json.dumps(parameters)])
-    if capability:
-        args.extend(["--capabilities", capability])
-
-    print(f"{name}: {operation}", flush=True)
-    try:
-        result = aws(*args)
-    except RuntimeError as error:
-        if operation == "update-stack" and "ValidationError" in str(error) and "No updates are to be performed" in str(error):
-            print(f"{name}: no changes")
-            return
-        raise
-
-    stack_id = result["StackId"]
-    try:
-        aws("wait", waiter, "--stack-name", stack_id)
-    except RuntimeError:
-        try:
-            events = aws(
-                "describe-stack-events", "--stack-name", stack_id,
-                "--query", "StackEvents[?ends_with(ResourceStatus, `_FAILED`)] | [:10].[Timestamp,LogicalResourceId,ResourceStatusReason]",
-            )
-            if events:
-                print(json.dumps(events, ensure_ascii=False), file=sys.stderr)
-        except RuntimeError as diagnostics_error:
-            print(diagnostics_error, file=sys.stderr)
-        raise
-
-    print(f"{name}: {success}")
+    return parameters
 
 
 def main() -> int:
@@ -202,18 +162,18 @@ def main() -> int:
     parser.add_argument("template", nargs="?")
     parser.add_argument("--plan-service")
     parser.add_argument("--parameters", nargs="*", default=[])
-    parser.add_argument("--manifest", type=Path)
-    parser.add_argument("--capability", choices=["CAPABILITY_NAMED_IAM"])
+    parser.add_argument("--manifest", type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.plan_service:
-            if not args.manifest or args.stack or args.template or args.capability or args.parameters:
+            if args.stack or args.template or args.parameters:
                 parser.error("--plan-service requires --manifest and no stack or template")
             print(json.dumps(deployment_plan(args.manifest, args.plan_service)))
             return 0
         if not args.stack or not args.template:
-            parser.error("apply requires a stack and a template")
-        apply_stack(args.stack, args.template, args.parameters, args.capability, args.manifest)
+            parser.error("parameter generation requires a stack and a template")
+        stack = json.load(sys.stdin)
+        print(json.dumps(stack_parameters(args.stack, args.template, args.parameters, args.manifest, stack)))
     except (OSError, RuntimeError, ValueError) as error:
         print(error, file=sys.stderr)
         return 1

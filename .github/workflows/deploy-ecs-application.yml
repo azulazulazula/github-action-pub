@@ -241,9 +241,9 @@ jobs:
           SOURCE_REVISION: ${{ inputs.source_sha || github.sha }}
         run: |
           set -euo pipefail
-          python3 .github/scripts/apply-cloudformation-stack.py "$ECS_APP_STACK" \
-            .github/workflows/cfm/ecs/ecs-application.yml --manifest depend2.txt \
-            --parameters "ImageUri=$IMAGE_URI" "DesiredCount=1" \
+          bash .github/scripts/apply-cloudformation-stack.sh "$ECS_APP_STACK" \
+            .github/workflows/cfm/ecs/ecs-application.yml - \
+            "ImageUri=$IMAGE_URI" "DesiredCount=1" \
               "BaseImage=$BASE_IMAGE" "SourceRevision=$SOURCE_REVISION"
 
           ECS_CLUSTER=$(aws cloudformation describe-stacks \

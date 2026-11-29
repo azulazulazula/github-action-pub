@@ -73,7 +73,11 @@ jobs:
           git merge-base --is-ancestor "$SOURCE_SHA" HEAD \
             || { echo "指定コミットは main の履歴にありません。" >&2; exit 1; }
           git checkout --detach "$SOURCE_SHA"
-          plan=$(python3 .github/scripts/apply-cloudformation-stack.py \
+          planner=.github/scripts/cloudformation-plan.py
+          if [[ ! -f "$planner" ]]; then
+            planner=.github/scripts/apply-cloudformation-stack.py
+          fi
+          plan=$(python3 "$planner" \
             --manifest depend2.txt --plan-service "${SERVICE^^}")
           {
             echo "sha=$SOURCE_SHA"
@@ -133,10 +137,15 @@ jobs:
           set -euo pipefail
           jq -er '.[] | [.name, .template, .capability] | @tsv' <<<"$STACK_PLAN" > "$RUNNER_TEMP/stack-plan.tsv"
           while IFS=$'\t' read -r stack template capability; do
-            options=()
-            if [[ "$capability" != "-" ]]; then
-              options+=(--capability "$capability")
+            if [[ -f .github/scripts/apply-cloudformation-stack.sh ]]; then
+              bash .github/scripts/apply-cloudformation-stack.sh "$stack" "$template" "$capability"
+            else
+              # The selected main commit predates the Bash runner.
+              options=()
+              if [[ "$capability" != "-" ]]; then
+                options+=(--capability "$capability")
+              fi
+              python3 .github/scripts/apply-cloudformation-stack.py "$stack" "$template" \
+                --manifest depend2.txt "${options[@]}"
             fi
-            python3 .github/scripts/apply-cloudformation-stack.py "$stack" "$template" \
-              --manifest depend2.txt "${options[@]}"
           done < "$RUNNER_TEMP/stack-plan.tsv"
