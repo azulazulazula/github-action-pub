@@ -89,6 +89,9 @@ Resources:
         why: Allows internet clients to reach the public ALB and forwards HTTP to targets in the VPC.
     Properties:
       GroupDescription: HTTP for the public Hello World load balancer
+      Tags:
+        - Key: Name
+          Value: eiei-mun-ecs-alb-sg
       VpcId: !Ref VpcId
       SecurityGroupIngress:
         - IpProtocol: tcp
@@ -110,6 +113,9 @@ Resources:
           - Allow HTTP ingress from the ALB security group only.
     Properties:
       GroupDescription: Hello World tasks behind the public load balancer
+      Tags:
+        - Key: Name
+          Value: eiei-mun-ecs-alb-task-sg
       VpcId: !Ref VpcId
       SecurityGroupIngress:
         - IpProtocol: tcp
