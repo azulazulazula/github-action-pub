@@ -1,58 +1,87 @@
-name: ECS スタックの削除
+name: スタックの削除
 
 on:
   workflow_dispatch:
   schedule:
-    # 23:00 JST
-    - cron: '0 14 * * *'
+    # Sunday through Thursday at 20:00 JST (11:00 UTC).
+    - cron: '0 11 * * 0-4'
 
 permissions:
+  contents: read
   id-token: write
 
+concurrency:
+  group: cloudformation-stack-cleanup
+  cancel-in-progress: false
+
 jobs:
-  delete-ecs-stacks:
-    if: github.ref == 'refs/heads/main'
+  plan:
+    name: 削除対象一覧を作成
+    if: github.ref == 'refs/heads/main' && github.event_name == 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 125
     environment: dev
-    concurrency:
-      group: deploy-ecs-application
-      cancel-in-progress: false
+    outputs:
+      has_stacks: ${{ steps.inventory.outputs.has_stacks }}
+      artifact: ${{ steps.snapshot.outputs.artifact-id }}
     steps:
-      - name: Configure AWS credentials
-        uses: aws-actions/configure-aws-credentials@v6.3.0
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
           aws-region: ap-south-1
           allowed-account-ids: "798452926315"
+      - name: 全有効リージョンのスタックを表示
+        id: inventory
+        run: python3 .github/scripts/approved-stack-cleanup.py plan "$RUNNER_TEMP/cleanup-plan.json"
+      - uses: actions/upload-artifact@v4
+        if: steps.inventory.outputs.has_stacks == 'true'
+        id: snapshot
+        with:
+          name: cleanup-plan-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/cleanup-plan.json
+          if-no-files-found: error
 
-      - name: Delete ECS application and infrastructure stacks
-        shell: bash
-        run: |
-          set -euo pipefail
+  delete:
+    name: 承認済みの一覧を一括削除
+    needs: plan
+    if: github.ref == 'refs/heads/main' && github.event_name == 'schedule' && needs.plan.outputs.has_stacks == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    environment: prod
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v5
+        with:
+          artifact-ids: ${{ needs.plan.outputs.artifact }}
+          merge-multiple: true
+          path: ${{ runner.temp }}
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::798452926315:role/eiei-mun-prod-stack-cleanup
+          role-duration-seconds: 21600
+          aws-region: ap-south-1
+          allowed-account-ids: "798452926315"
+      - name: 承認されたスタック ARN を削除
+        run: python3 .github/scripts/approved-stack-cleanup.py apply "$RUNNER_TEMP/cleanup-plan.json"
 
-          for stack in eiei-mun-ecs-application eiei-mun-ecs-infrastructure; do
-            if details=$(aws cloudformation describe-stacks --stack-name "$stack" \
-              --query 'Stacks[0].[StackId,StackStatus]' --output text 2>&1); then
-              read -r stack_id status <<<"$details"
-            elif [[ "$details" == *"ValidationError"* && "$details" == *"Stack with id $stack does not exist"* ]]; then
-              echo "$stack is already absent." | tee -a "$GITHUB_STEP_SUMMARY"
-              continue
-            else
-              echo "$details" >&2
-              exit 1
-            fi
-
-            if [[ "$status" != DELETE_IN_PROGRESS ]]; then
-              aws cloudformation delete-stack --stack-name "$stack_id" --deletion-mode STANDARD
-            fi
-
-            if ! aws cloudformation wait stack-delete-complete --stack-name "$stack_id"; then
-              aws cloudformation describe-stack-events --stack-name "$stack_id" \
-                --query 'StackEvents[?ResourceStatus==`DELETE_FAILED`][:10].[Timestamp,LogicalResourceId,ResourceType,ResourceStatusReason]' \
-                --output table || true
-              exit 1
-            fi
-
-            echo "$stack reached DELETE_COMPLETE." | tee -a "$GITHUB_STEP_SUMMARY"
-          done
+  delete-manual:
+    name: delete_list.txt にあるスタックを一括削除
+    if: github.ref == 'refs/heads/main' && github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    environment: dev
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          aws-region: ap-south-1
+          allowed-account-ids: "798452926315"
+      - name: 固定リストのスタックだけを削除
+        run: python3 .github/scripts/approved-stack-cleanup.py manual delete_list.txt

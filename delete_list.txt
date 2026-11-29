@@ -1,0 +1,8 @@
+# 手動削除の対象は ap-south-1 の以下のスタック。依存するスタックを先に記載する。
+# eiei-mun- で始まるスタックを新設する PR では、除外の指定がない限りこの一覧に追記する。
+eiei-mun-ecs-application
+eiei-mun-ecs-infrastructure
+eiei-mun-ecs-codebuild
+eiei-mun-ec2-prototype
+eiei-mun-vpc-prototype
+eiei-mun-s3-prototype
