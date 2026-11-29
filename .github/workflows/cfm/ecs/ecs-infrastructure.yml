@@ -5,7 +5,7 @@ Metadata:
   AWSToolsMetrics:
     AWSAgentToolkit: aws-cloudformation@3
   com.aws.cloudformation.Context:
-    arch: Public prototype VPC + ECS cluster, task security group, and log group; application task definition/service are created by the separate application stack.
+    arch: ECS cluster, logging, and internal Application Load Balancer for two Availability Zones.
     must:
       - Keep this stack limited to resources needed before application deployment.
       - Keep the task security group dedicated to the Hello World service.
@@ -15,6 +15,16 @@ Parameters:
   VpcId:
     Type: AWS::EC2::VPC::Id
     Description: Dedicated prototype VPC that hosts the ECS task.
+
+  VpcCidr:
+    Type: String
+    Description: IPv4 CIDR allowed to reach the internal ALB.
+  PublicSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Load balancer subnet in the first Availability Zone.
+  SecondPublicSubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Description: Load balancer subnet in the second Availability Zone.
 
 Resources:
   HelloWorldLogGroup:
@@ -72,6 +82,123 @@ Resources:
         - Key: Name
           Value: !Sub "${AWS::StackName}-cluster"
 
+  LoadBalancerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allows VPC clients to reach the internal ALB and forwards HTTP to targets in the VPC.
+    Properties:
+      GroupDescription: HTTP for the internal Hello World load balancer
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: !Ref VpcCidr
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: !Ref VpcCidr
+
+  LoadBalancedTaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Receives HTTP and health checks from the ALB and lets Fargate pull images.
+        must:
+          - Allow HTTP ingress from the ALB security group only.
+    Properties:
+      GroupDescription: Hello World tasks behind the internal load balancer
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourceSecurityGroupId: !Ref LoadBalancerSecurityGroup
+
+  HelloWorldLoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: application
+      Scheme: internal
+      SecurityGroups:
+        - !Ref LoadBalancerSecurityGroup
+      Subnets:
+        - !Ref PublicSubnetId
+        - !Ref SecondPublicSubnetId
+
+  BlueTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      TargetType: ip
+      Protocol: HTTP
+      Port: 80
+      HealthCheckPath: /
+      Matcher:
+        HttpCode: '200'
+
+  GreenTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: !Ref VpcId
+      TargetType: ip
+      Protocol: HTTP
+      Port: 80
+      HealthCheckPath: /
+      Matcher:
+        HttpCode: '200'
+
+  ProductionListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref HelloWorldLoadBalancer
+      Protocol: HTTP
+      Port: 80
+      DefaultActions:
+        - Type: fixed-response
+          FixedResponseConfig:
+            StatusCode: '404'
+
+  ProductionListenerRule:
+    Type: AWS::ElasticLoadBalancingV2::ListenerRule
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Starts on blue and gives ECS a production rule whose weights it can switch during deployments.
+    Properties:
+      ListenerArn: !Ref ProductionListener
+      Priority: 1
+      Conditions:
+        - Field: path-pattern
+          PathPatternConfig:
+            Values: ['/*']
+      Actions:
+        - Type: forward
+          ForwardConfig:
+            TargetGroups:
+              - TargetGroupArn: !Ref BlueTargetGroup
+                Weight: 100
+              - TargetGroupArn: !Ref GreenTargetGroup
+                Weight: 0
+
+  LoadBalancerInfrastructureRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Lets the ECS service scheduler register its targets and switch traffic between revisions.
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-alb'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ecs.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonECSInfrastructureRolePolicyForLoadBalancers'
+
 Outputs:
   ClusterName:
     Description: ECS cluster name for application deployment.
@@ -88,3 +215,15 @@ Outputs:
   VpcId:
     Description: VPC that contains the ECS task security group.
     Value: !Ref VpcId
+  LoadBalancedTaskSecurityGroupId:
+    Value: !Ref LoadBalancedTaskSecurityGroup
+  BlueTargetGroupArn:
+    Value: !Ref BlueTargetGroup
+  GreenTargetGroupArn:
+    Value: !Ref GreenTargetGroup
+  ProductionListenerRuleArn:
+    Value: !Ref ProductionListenerRule
+  LoadBalancerRoleArn:
+    Value: !GetAtt LoadBalancerInfrastructureRole.Arn
+  LoadBalancerDnsName:
+    Value: !GetAtt HelloWorldLoadBalancer.DNSName
