@@ -39,6 +39,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           TARGET_REF: ${{ github.event.pull_request.base.ref }}
+          SOURCE_SHA: ${{ github.event.pull_request.merge_commit_sha }}
         run: |
           set -euo pipefail
           jq -er '.execution_order | if type == "array" then join("\n") else error("invalid execution order") end' \
@@ -56,7 +57,8 @@ jobs:
             gh workflow run "$workflow" --ref "$TARGET_REF" \
               --field "service_name=$service" \
               --field "request_id=$request_id" \
-              --field "phase=preview"
+              --field "phase=deploy" \
+              --field "source_sha=$SOURCE_SHA"
 
             child_run_id=""
             for attempt in {1..30}; do

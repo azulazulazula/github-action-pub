@@ -7,6 +7,9 @@ on:
       request_id:
         required: false
         type: string
+      source_sha:
+        required: false
+        type: string
   workflow_dispatch:
     inputs:
       request_id:
@@ -43,7 +46,7 @@ jobs:
       - name: Check out repository
         uses: actions/checkout@v7.0.1
         with:
-          ref: ${{ github.sha }}
+          ref: ${{ inputs.source_sha || github.sha }}
 
       - name: Configure AWS credentials
         uses: aws-actions/configure-aws-credentials@v6.3.0
@@ -183,13 +186,13 @@ jobs:
       - name: Start CodeBuild image build
         id: build
         env:
-          IMAGE_TAG: ${{ github.sha }}
+          IMAGE_TAG: ${{ inputs.source_sha || github.sha }}
         run: |
           set -euo pipefail
           IMAGE_REPO_URI="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/$ECR_REPOSITORY"
           BUILD_ID=$(aws codebuild start-build \
             --project-name "$CODEBUILD_PROJECT" \
-            --source-version "$GITHUB_SHA" \
+            --source-version "$IMAGE_TAG" \
             --environment-variables-override \
               name=IMAGE_REPO_URI,value="$IMAGE_REPO_URI",type=PLAINTEXT \
               name=IMAGE_TAG,value="$IMAGE_TAG",type=PLAINTEXT \
@@ -229,7 +232,7 @@ jobs:
         env:
           IMAGE_URI: ${{ steps.build.outputs.uri }}
           BASE_IMAGE: ${{ steps.image-metadata.outputs.base_image }}
-          SOURCE_REVISION: ${{ github.sha }}
+          SOURCE_REVISION: ${{ inputs.source_sha || github.sha }}
           CLUSTER_ARN: ${{ steps.prerequisites.outputs.cluster_arn }}
           SECURITY_GROUP_ID: ${{ steps.prerequisites.outputs.security_group_id }}
           LOG_GROUP_NAME: ${{ steps.prerequisites.outputs.log_group_name }}

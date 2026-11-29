@@ -1,5 +1,6 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: Prototype network for the EC2 workload — uses one public subnet and no NAT gateway to keep the network simple and avoid NAT charges.
+#差分
 
 Metadata:
   AWSToolsMetrics:
