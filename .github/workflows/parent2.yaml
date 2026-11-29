@@ -64,7 +64,7 @@ jobs:
               --field "service_name=$service" \
               --field "request_id=$request_id" \
               --field "phase=deploy" \
-              --field "source_sha=$SOURCE_SHA"
+              --field "source_sha=$SOURCE_SHA" > /dev/null
 
             child_run_id=""
             for attempt in {1..30}; do
@@ -80,7 +80,13 @@ jobs:
               exit 1
             fi
 
-            gh run watch "$child_run_id" --exit-status --interval 2
+            child_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$child_run_id"
+            if gh run watch "$child_run_id" --exit-status --interval 2 > /dev/null 2>&1; then
+              printf '%s 成功\n' "$child_url"
+            else
+              printf '%s 失敗\n' "$child_url"
+              exit 1
+            fi
           done < "$RUNNER_TEMP/services.txt"
 
           if [[ "$index" == 0 ]]; then
