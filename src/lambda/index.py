@@ -1,4 +1,4 @@
 def handler(event, context):
-    message = "Hello, World2!"
+    message = "hello github"
     print(message)
     return message
