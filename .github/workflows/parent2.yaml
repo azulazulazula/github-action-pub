@@ -56,7 +56,8 @@ jobs:
             service=${service^^}
             index=$((index + 1))
             request_id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$index"
-            expected_title="Change Set $service request $request_id"
+            expected_title="CloudFormation $service request $request_id"
+            previous_title="Change Set $service request $request_id"
 
             gh workflow run "$workflow" --ref "$TARGET_REF" \
               --field "service_name=$service" \
@@ -68,7 +69,8 @@ jobs:
             for attempt in {1..30}; do
               child_run_id=$(gh run list --workflow "$workflow" --branch "$TARGET_REF" \
                 --event workflow_dispatch --limit 50 --json databaseId,displayTitle \
-                | jq -r --arg title "$expected_title" 'map(select(.displayTitle == $title))[0].databaseId // empty')
+                | jq -r --arg title "$expected_title" --arg previous "$previous_title" \
+                  'map(select(.displayTitle == $title or .displayTitle == $previous))[0].databaseId // empty')
               [[ -z "$child_run_id" ]] || break
               sleep 2
             done
