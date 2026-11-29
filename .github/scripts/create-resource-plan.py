@@ -17,10 +17,17 @@ SERVICE_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_-]*$")
 def parse_manifest(path: Path) -> list[dict[str, object]]:
     resources: list[dict[str, object]] = []
     seen: set[str] = set()
+    in_services = False
 
     for line_number, raw_line in enumerate(path.read_text(encoding="utf-8").splitlines(), start=1):
         line = raw_line.strip()
         if not line or line.startswith("#"):
+            continue
+
+        if line.startswith("[") and line.endswith("]"):
+            in_services = line == "[services]"
+            continue
+        if not in_services:
             continue
 
         columns = [column.strip() for column in line.split("|")]

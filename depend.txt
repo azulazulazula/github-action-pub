@@ -1,6 +1,44 @@
+[services]
 # サービス名 | 監視パス | 依存先
 VPC | .github/workflows/cfm/vpc/** | -
 S3 | .github/workflows/cfm/s3/** | -
 EC2 | .github/workflows/cfm/ec2.yml | VPC
 ECS | .github/workflows/cfm/ecs/**,src/ecs/** | VPC
 LAMBDA | .github/workflows/cfm/lamda.yaml,src/lambda/** | S3
+
+# スタック定義。同じサービスのスタックは上から順に適用する。
+# サービス | スタック名の接尾辞（不要なら -） | テンプレート | IAM capability（不要なら -） | デプロイロール | 同時実行グループ
+[stacks]
+VPC | - | .github/workflows/cfm/vpc/vpc.yml | - | ra-men-role | deploy-vpc-prototype
+S3 | - | .github/workflows/cfm/s3/s3.yml | - | ra-men-role | deploy-s3-prototype
+EC2 | - | .github/workflows/cfm/ec2.yml | - | ra-men-role | deploy-ec2-prototype
+ECS | infrastructure | .github/workflows/cfm/ecs/ecs-infrastructure.yml | - | ra-men-role | deploy-ecs-application
+ECS | application | .github/workflows/cfm/ecs/ecs-application.yml | - | ra-men-role | deploy-ecs-application
+LAMBDA | - | .github/workflows/cfm/lamda.yaml | CAPABILITY_NAMED_IAM | denka-role | deploy-lambda-prototype
+
+[parameters]
+# CloudFormation パラメーター定義
+# サービス[/接尾辞] | パラメーター | 取得元 | 設定値 | 適用時期（all / create）
+# stack-output の設定値は サービス[/接尾辞]:出力名。
+EC2 | VpcId | stack-output | VPC:VpcId | all
+EC2 | SubnetId | stack-output | VPC:PublicSubnetId | all
+EC2 | AmiId | latest-ec2-image | {"owners":["amazon"],"filters":[{"Name":"name","Values":["al2023-ami-2023.*-kernel-*-arm64"]},{"Name":"architecture","Values":["arm64"]},{"Name":"state","Values":["available"]}]} | all
+ECS/infrastructure | VpcId | stack-output | VPC:VpcId | all
+ECS/infrastructure | VpcCidr | stack-output | VPC:VpcCidr | all
+ECS/infrastructure | PublicSubnetId | stack-output | VPC:PublicSubnetId | all
+ECS/infrastructure | SecondaryAlbSubnetId | stack-output | VPC:SecondaryAlbSubnetId | all
+ECS/application | ClusterArn | stack-output | ECS/infrastructure:ClusterArn | all
+ECS/application | SecurityGroupId | stack-output | ECS/infrastructure:LoadBalancedTaskSecurityGroupId | all
+ECS/application | LogGroupName | stack-output | ECS/infrastructure:LogGroupName | all
+ECS/application | PublicSubnetId | stack-output | VPC:PublicSubnetId | all
+ECS/application | BlueTargetGroupArn | stack-output | ECS/infrastructure:BlueTargetGroupArn | all
+ECS/application | GreenTargetGroupArn | stack-output | ECS/infrastructure:GreenTargetGroupArn | all
+ECS/application | ProductionListenerRuleArn | stack-output | ECS/infrastructure:ProductionListenerRuleArn | all
+ECS/application | LoadBalancerRoleArn | literal | arn:aws:iam::798452926315:role/eiei-mun-ecs-infrastructure-alb | all
+ECS/application | ImageUri | literal | public.ecr.aws/docker/library/busybox:1.37 | create
+ECS/application | BaseImage | literal | public.ecr.aws/docker/library/busybox:1.37 | create
+ECS/application | SourceRevision | env | SOURCE_REVISION | create
+ECS/application | DesiredCount | literal | 0 | create
+LAMBDA | CodeBucket | env | LAMBDA_CODE_BUCKET | all
+LAMBDA | CodeKey | env | LAMBDA_CODE_KEY | all
+LAMBDA | CodeVersion | env | LAMBDA_CODE_VERSION | all
