@@ -8,6 +8,7 @@ on:
     # Keep cfm/ limited to CloudFormation resources and supporting files.
     paths:
       - '.github/workflows/cfm/**'
+      - 'src/**'
 
 permissions:
   contents: read

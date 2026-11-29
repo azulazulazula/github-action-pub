@@ -34,8 +34,7 @@ resources:
 
   ecs-application:
     paths:
-      - Dockerfile
-      - src/**
+      - src/ecs/**
       - .github/ecs/**
       - .github/workflows/cfm/ecs/ecs-application.yml
       - .github/workflows/deploy-ecs-application.yml

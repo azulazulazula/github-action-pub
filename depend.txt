@@ -2,5 +2,5 @@
 VPC | .github/workflows/cfm/vpc/** | -
 S3 | .github/workflows/cfm/s3/** | -
 EC2 | .github/workflows/cfm/ec2.yml | VPC
-ECS | .github/workflows/cfm/ecs/**,Dockerfile,src/** | VPC
-LAMBDA | .github/workflows/cfm/lamda.yaml,.github/lambda/** | S3
+ECS | .github/workflows/cfm/ecs/**,src/ecs/** | VPC
+LAMBDA | .github/workflows/cfm/lamda.yaml,src/lambda/** | S3

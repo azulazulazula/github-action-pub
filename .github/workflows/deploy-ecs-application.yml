@@ -177,9 +177,9 @@ jobs:
         id: image-metadata
         run: |
           set -euo pipefail
-          FROM_IMAGE="$(awk '$1 == "FROM" { image=$NF; sub(/#.*/, "", image); print image; exit }' Dockerfile)"
+          FROM_IMAGE="$(awk '$1 == "FROM" { image=$NF; sub(/#.*/, "", image); print image; exit }' src/ecs/dockerfile)"
           if [[ -z "$FROM_IMAGE" ]]; then
-            echo "No FROM image found in Dockerfile" >&2
+            echo "No FROM image found in src/ecs/dockerfile" >&2
             exit 1
           fi
           echo "base_image=${FROM_IMAGE%:*}" >> "$GITHUB_OUTPUT"
