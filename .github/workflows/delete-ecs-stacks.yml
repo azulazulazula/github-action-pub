@@ -61,7 +61,8 @@ jobs:
           path: ${{ runner.temp }}
       - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: ${{ vars.STACK_CLEANUP_ROLE_ARN }}
+          role-to-assume: arn:aws:iam::798452926315:role/eiei-mun-prod-stack-cleanup
+          role-duration-seconds: 21600
           aws-region: ap-south-1
           allowed-account-ids: "798452926315"
       - name: 承認されたスタック ARN を削除
