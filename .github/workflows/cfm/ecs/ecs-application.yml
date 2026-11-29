@@ -16,13 +16,18 @@ Metadata:
 Parameters:
   ImageUri:
     Type: String
-    Description: ECR image URI produced by the CodeBuild image workflow.
+    Description: Image URI registered in the service task definition.
   BaseImage:
     Type: String
     Description: Base image name from the Dockerfile FROM instruction.
   SourceRevision:
     Type: String
     Description: Git commit deployed to this service.
+  DesiredCount:
+    Type: Number
+    Default: 1
+    MinValue: 0
+    Description: Number of tasks to run. Use zero when provisioning before the first release.
   ClusterArn:
     Type: String
     Description: Existing ECS cluster ARN from the ECS foundation stack.
@@ -43,7 +48,7 @@ Resources:
       com.aws.cloudformation.Context:
         why: Runs the built Java JAR with an in-task Nginx proxy; 256 CPU and 512 MiB are sufficient for the prototype.
         must:
-          - Use the commit-tagged image supplied by the deployment workflow.
+          - Use the release image once the service runs application tasks.
           - Keep the Java app health check and Nginx startup dependency.
           - Tag each task definition revision with the Docker base image and source commit.
         mutable: review-required
@@ -139,19 +144,24 @@ Resources:
       - HelloWorldTaskDefinition
     Metadata:
       com.aws.cloudformation.Context:
-        why: Keeps one Fargate task running with a public IP in the dedicated public subnet.
+        why: Creates the Fargate service before the first image release and lets releases specify the task count.
         must:
           - Use the cluster, security group, log group, and subnet created by the infrastructure workflow.
           - Keep AssignPublicIp enabled for browser access and image pull from this public-subnet prototype.
-          - Keep DesiredCount at one for the cost-conscious prototype.
+          - Start at zero tasks when provisioning before the first application image.
+          - Configure native ECS blue/green deployments at service creation so revisions can overlap during rollout.
         mutable: review-required
     Properties:
       ServiceName: !Sub "${AWS::StackName}-service"
       Cluster: !Ref ClusterArn
       TaskDefinition: !Ref HelloWorldTaskDefinition
-      DesiredCount: 1
+      DesiredCount: !Ref DesiredCount
       LaunchType: FARGATE
+      DeploymentController:
+        Type: ECS
       DeploymentConfiguration:
+        Strategy: BLUE_GREEN
+        BakeTimeInMinutes: 3
         MinimumHealthyPercent: 100
         MaximumPercent: 200
       NetworkConfiguration:
