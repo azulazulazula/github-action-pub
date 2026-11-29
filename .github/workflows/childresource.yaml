@@ -1,5 +1,5 @@
 name: Child resource workflow
-run-name: ${{ inputs.phase != 'echo' && format('Change Set {0} request {1}', inputs.service_name, inputs.request_id) || format('Echo {0} from parent {1}', inputs.service_name, inputs.request_id) }}
+run-name: ${{ inputs.phase != 'echo' && format('CloudFormation {0} request {1}', inputs.service_name, inputs.request_id) || format('Echo {0} from parent {1}', inputs.service_name, inputs.request_id) }}
 
 on:
   workflow_dispatch:
@@ -99,7 +99,7 @@ jobs:
           aws-region: ap-south-1
           allowed-account-ids: "798452926315"
 
-      - name: Change Set を作成・適用
+      - name: CloudFormation スタックを作成・更新
         env:
           SERVICE: ${{ needs.verify-source.outputs.service }}
         run: |
@@ -121,8 +121,8 @@ jobs:
                 --content-type application/zip --query VersionId --output text)
               [[ -n "$version" && "$version" != None && "$version" != null ]] \
                 || { echo "Lambda ZIP の S3 VersionId が取得できません。" >&2; exit 1; }
-              parameters=(--parameter-overrides "CodeBucket=$bucket" "CodeKey=$key" "CodeVersion=$version")
-              capabilities=(--capabilities CAPABILITY_NAMED_IAM)
+              parameters=("CodeBucket=$bucket" "CodeKey=$key" "CodeVersion=$version")
+              capabilities=(--capability CAPABILITY_NAMED_IAM)
               ;;
             EC2)
               template=.github/workflows/cfm/ec2.yml
@@ -134,16 +134,13 @@ jobs:
                           Name=architecture,Values=arm64 Name=state,Values=available \
                 --query 'sort_by(Images,&CreationDate)[-1].ImageId' --output text)
               [[ "$ami" == ami-* ]] || { echo "AL2023 ARM64 AMI が見つかりません。" >&2; exit 1; }
-              parameters=(--parameter-overrides "AmiId=$ami" "VpcId=$vpc" "SubnetId=$subnet")
+              parameters=("AmiId=$ami" "VpcId=$vpc" "SubnetId=$subnet")
               ;;
           esac
 
           stack="eiei-mun-${SERVICE,,}-prototype"
-          aws cloudformation validate-template --template-body "file://$template"
-          aws cloudformation deploy --stack-name "$stack" --template-file "$template" \
-            --no-fail-on-empty-changeset "${parameters[@]}" "${capabilities[@]}"
-          aws cloudformation describe-stacks --stack-name "$stack" \
-            --query 'Stacks[0].{Status:StackStatus,Outputs:Outputs}' --output json
+          exec python3 .github/scripts/apply-cloudformation-stack.py "$stack" "$template" \
+            --parameters "${parameters[@]}" "${capabilities[@]}"
 
   provision-ecs:
     name: Provision ECS foundation and service
@@ -212,13 +209,9 @@ jobs:
           VPC_ID: ${{ steps.vpc.outputs.vpc_id }}
         run: |
           set -euo pipefail
-          aws cloudformation validate-template \
-            --template-body file://.github/workflows/cfm/ecs/ecs-infrastructure.yml
-          aws cloudformation deploy \
-            --template-file .github/workflows/cfm/ecs/ecs-infrastructure.yml \
-            --stack-name "$ECS_INFRA_STACK" \
-            --parameter-overrides VpcId="$VPC_ID" \
-            --no-fail-on-empty-changeset
+          exec python3 .github/scripts/apply-cloudformation-stack.py \
+            "$ECS_INFRA_STACK" .github/workflows/cfm/ecs/ecs-infrastructure.yml \
+            --parameters "VpcId=$VPC_ID"
 
       - name: Provision ECS service
         id: service
@@ -243,8 +236,8 @@ jobs:
           if stack_status=$(aws cloudformation describe-stacks --stack-name "$ECS_APP_STACK" \
             --query 'Stacks[0].StackStatus' --output text 2>&1); then
             case "$stack_status" in
-              REVIEW_IN_PROGRESS) initial=true ;;
-              CREATE_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE) ;;
+              REVIEW_IN_PROGRESS) echo "ECS service stack has an unexecuted Change Set." >&2; exit 1 ;;
+              CREATE_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE|IMPORT_COMPLETE|IMPORT_ROLLBACK_COMPLETE) ;;
               *) echo "ECS service stack is not ready: $stack_status" >&2; exit 1 ;;
             esac
           elif [[ "$stack_status" == *"ValidationError"* && "$stack_status" == *"Stack with id $ECS_APP_STACK does not exist"* ]]; then
@@ -265,24 +258,9 @@ jobs:
             )
           fi
 
-          template=.github/workflows/cfm/ecs/ecs-application.yml
-          aws cloudformation validate-template --template-body "file://$template"
-          aws cloudformation deploy --template-file "$template" --stack-name "$ECS_APP_STACK" \
-            --parameter-overrides "${parameters[@]}" --no-fail-on-empty-changeset
-
-          service=$(aws cloudformation describe-stacks --stack-name "$ECS_APP_STACK" \
-            --query "Stacks[0].Outputs[?OutputKey=='ServiceName'].OutputValue | [0]" --output text)
-          deployment=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
-            --query 'services[0].{controller:deploymentController.type,strategy:deploymentConfiguration.strategy,bakeMinutes:deploymentConfiguration.bakeTimeInMinutes,desiredCount:desiredCount,runningCount:runningCount}' \
-            --output json)
-          if ! jq -e --argjson initial "$initial" '
-            .controller == "ECS" and .strategy == "BLUE_GREEN" and .bakeMinutes == 3
-            and (if $initial then .desiredCount == 0 and .runningCount == 0 else true end)
-          ' <<<"$deployment" >/dev/null; then
-            echo "Unexpected ECS service settings: $deployment" >&2
-            exit 1
-          fi
-          echo "ECS service is ready: $service / Blue/Green / bake time 3 minutes" | tee -a "$GITHUB_STEP_SUMMARY"
+          exec python3 .github/scripts/apply-cloudformation-stack.py \
+            "$ECS_APP_STACK" .github/workflows/cfm/ecs/ecs-application.yml \
+            --parameters "${parameters[@]}"
 
       - name: Show CloudFormation failure events
         if: failure() && (steps.foundation.outcome == 'failure' || steps.service.outcome == 'failure')
