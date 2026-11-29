@@ -51,7 +51,6 @@ jobs:
     outputs:
       sha: ${{ steps.source.outputs.sha }}
       service: ${{ steps.source.outputs.service }}
-      role: ${{ steps.source.outputs.role }}
       group: ${{ steps.source.outputs.group }}
       stacks: ${{ steps.source.outputs.stacks }}
     steps:
@@ -73,16 +72,17 @@ jobs:
           git merge-base --is-ancestor "$SOURCE_SHA" HEAD \
             || { echo "指定コミットは main の履歴にありません。" >&2; exit 1; }
           git checkout --detach "$SOURCE_SHA"
+          manifest=depend.txt
+          if [[ -f depend2.txt ]]; then manifest=depend2.txt; fi
           planner=.github/scripts/cloudformation-plan.py
           if [[ ! -f "$planner" ]]; then
             planner=.github/scripts/apply-cloudformation-stack.py
           fi
           plan=$(python3 "$planner" \
-            --manifest depend2.txt --plan-service "${SERVICE^^}")
+            --manifest "$manifest" --plan-service "${SERVICE^^}")
           {
             echo "sha=$SOURCE_SHA"
             echo "service=${SERVICE^^}"
-            echo "role=$(jq -er '.role' <<<"$plan")"
             echo "group=$(jq -er '.group' <<<"$plan")"
             echo "stacks=$(jq -ec '.stacks' <<<"$plan")"
           } >> "$GITHUB_OUTPUT"
@@ -105,7 +105,7 @@ jobs:
 
       - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::798452926315:role/${{ needs.verify-source.outputs.role }}
+          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
           aws-region: ap-south-1
           allowed-account-ids: "798452926315"
 
@@ -114,7 +114,12 @@ jobs:
         run: |
           set -euo pipefail
           zip_basename="test"
-          bucket=$(aws cloudformation describe-stacks --stack-name eiei-mun-s3-prototype \
+          s3_stack=eiei-mun-s3-prototype
+          if [[ ! -f depend2.txt ]]; then
+            s3_plan=$(python3 .github/scripts/cloudformation-plan.py --manifest depend.txt --plan-service S3)
+            s3_stack=$(jq -er '.stacks[0].name' <<<"$s3_plan")
+          fi
+          bucket=$(aws cloudformation describe-stacks --stack-name "$s3_stack" \
             --query "Stacks[0].Outputs[?OutputKey=='BucketName'].OutputValue | [0]" --output text)
           [[ -n "$bucket" && "$bucket" != None ]] || { echo "S3 スタックのバケットが見つかりません。" >&2; exit 1; }
           archive="$RUNNER_TEMP/${zip_basename}.zip"
@@ -135,6 +140,9 @@ jobs:
           set -euo pipefail
           export AWS_PAGER=""
           export AWS_CLI_AUTO_PROMPT=off
+
+          manifest=depend.txt
+          if [[ -f depend2.txt ]]; then manifest=depend2.txt; fi
 
           apply_stack() (
             stack=$1
@@ -163,7 +171,7 @@ jobs:
               exit 1
             fi
             parameters=$(python3 .github/scripts/cloudformation-plan.py "$stack" "$template" \
-              --manifest depend2.txt --parameters "$@" <<<"$current")
+              --manifest "$manifest" --parameters "$@" <<<"$current")
             token="gha-${GITHUB_RUN_ID:-local}-${GITHUB_RUN_ATTEMPT:-1}-$(cat /proc/sys/kernel/random/uuid)"
             args=(--stack-name "$stack" --template-body "file://$template" --client-request-token "$token")
             if [[ $parameters != '[]' ]]; then
@@ -206,6 +214,6 @@ jobs:
                 options+=(--capability "$capability")
               fi
               python3 .github/scripts/apply-cloudformation-stack.py "$stack" "$template" \
-                --manifest depend2.txt "${options[@]}"
+                --manifest "$manifest" "${options[@]}"
             fi
           done < "$RUNNER_TEMP/stack-plan.tsv"

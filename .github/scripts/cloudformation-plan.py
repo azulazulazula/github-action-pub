@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -37,20 +38,28 @@ def manifest_rows(manifest: Path, section: str):
         line = raw_line.strip()
         if not line or line.startswith("#"):
             continue
-        if line in {"[stacks]", "[parameters]"}:
+        if line.startswith("[") and line.endswith("]"):
             current = line
         elif current == section:
             yield line_number, [field.strip() for field in line.split("|")]
 
 
+def stack_name(reference: str) -> str:
+    if not re.fullmatch(r"[A-Z][A-Z0-9]*(?:/[a-z0-9]+(?:-[a-z0-9]+)*)?", reference):
+        raise ValueError(f"Invalid stack reference: {reference}")
+    return "eiei-mun-" + reference.lower().replace("/", "-")
+
+
 def deployment_plan(manifest: Path, service: str) -> dict:
     stacks = []
     seen = set()
-    config = None
+    concurrency_group = None
     for line_number, fields in manifest_rows(manifest, "[stacks]"):
-        if len(fields) != 6 or not all(fields):
-            raise ValueError(f"{manifest}:{line_number}: expected six nonempty fields")
-        owner, name, template, capability, role, group = fields
+        if len(fields) != 5 or not all(fields):
+            raise ValueError(f"{manifest}:{line_number}: expected five nonempty fields")
+        owner, suffix, template, capability, group = fields
+        reference = owner if suffix == "-" else f"{owner}/{suffix}"
+        name = stack_name(reference)
         if name in seen:
             raise ValueError(f"{manifest}:{line_number}: duplicate stack {name}")
         seen.add(name)
@@ -66,14 +75,13 @@ def deployment_plan(manifest: Path, service: str) -> dict:
             raise ValueError(f"{manifest}:{line_number}: invalid CloudFormation template {template}")
         if capability not in {"-", "CAPABILITY_NAMED_IAM"}:
             raise ValueError(f"{manifest}:{line_number}: unsupported capability {capability}")
-        row_config = (role, group)
-        if config is not None and config != row_config:
-            raise ValueError(f"{manifest}:{line_number}: one role and concurrency group are required per service")
-        config = row_config
+        if concurrency_group is not None and concurrency_group != group:
+            raise ValueError(f"{manifest}:{line_number}: one concurrency group is required per service")
+        concurrency_group = group
         stacks.append({"name": name, "template": template, "capability": capability})
-    if config is None:
+    if concurrency_group is None:
         raise ValueError(f"{manifest}: no stacks defined for {service}")
-    return {"role": config[0], "group": config[1], "stacks": stacks}
+    return {"group": concurrency_group, "stacks": stacks}
 
 
 def resolve_parameters(manifest: Path, name: str, creating: bool) -> dict[str, str]:
@@ -86,6 +94,7 @@ def resolve_parameters(manifest: Path, name: str, creating: bool) -> dict[str, s
         stack, parameter, source, setting, phase = fields
         if phase not in {"all", "create"} or source not in {"stack-output", "env", "literal", "latest-ec2-image"}:
             raise ValueError(f"{manifest}:{line_number}: invalid source or phase")
+        stack = stack_name(stack)
         identity = (stack, parameter)
         if identity in seen:
             raise ValueError(f"{manifest}:{line_number}: duplicate parameter for {stack}: {parameter}")
@@ -97,7 +106,8 @@ def resolve_parameters(manifest: Path, name: str, creating: bool) -> dict[str, s
             case "stack-output":
                 origin, separator, output = setting.partition(":")
                 if not separator or not origin or not output:
-                    raise ValueError(f"{manifest}:{line_number}: expected stack:output")
+                    raise ValueError(f"{manifest}:{line_number}: expected service[/suffix]:output")
+                origin = stack_name(origin)
                 if origin not in stack_outputs:
                     upstream = find_stack(origin)
                     if upstream is None or upstream["StackStatus"] not in {
