@@ -80,7 +80,7 @@ jobs:
     needs: verify-source
     if: needs.verify-source.outputs.service != 'ECS'
     runs-on: ubuntu-latest
-    environment: prod
+    environment: dev
     permissions:
       contents: read
       id-token: write
