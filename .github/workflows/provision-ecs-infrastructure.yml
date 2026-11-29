@@ -35,7 +35,8 @@ jobs:
   provision:
     name: Provision ECS foundation and service
     runs-on: ubuntu-22.04
-    environment: prod
+    if: github.ref == 'refs/heads/main'
+    environment: dev
     permissions:
       contents: read
       id-token: write
@@ -82,6 +83,7 @@ jobs:
           echo "public_subnet_id=$PUBLIC_SUBNET_ID" >> "$GITHUB_OUTPUT"
 
       - name: Validate and provision ECS foundation
+        id: foundation
         env:
           VPC_ID: ${{ steps.vpc.outputs.vpc_id }}
         run: |
@@ -95,6 +97,7 @@ jobs:
             --no-fail-on-empty-changeset
 
       - name: Provision ECS service
+        id: service
         env:
           PUBLIC_SUBNET_ID: ${{ steps.vpc.outputs.public_subnet_id }}
         run: |
@@ -156,3 +159,14 @@ jobs:
             exit 1
           fi
           echo "ECS service is ready: $service / Blue/Green / bake time 3 minutes" | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Show CloudFormation failure events
+        if: failure() && (steps.foundation.outcome == 'failure' || steps.service.outcome == 'failure')
+        env:
+          FAILED_STACK: ${{ steps.foundation.outcome == 'failure' && env.ECS_INFRA_STACK || env.ECS_APP_STACK }}
+        run: |
+          if ! aws cloudformation describe-stack-events --stack-name "$FAILED_STACK" \
+            --query 'StackEvents[?ends_with(ResourceStatus, `_FAILED`)] | [:10].[Timestamp,LogicalResourceId,ResourceType,ResourceStatusReason]' \
+            --output table; then
+            echo "::warning::Could not read CloudFormation failure events for $FAILED_STACK"
+          fi
