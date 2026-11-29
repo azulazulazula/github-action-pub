@@ -5,4 +5,5 @@ eiei-mun-ecs-infrastructure
 eiei-mun-ecs-codebuild
 eiei-mun-ec2-prototype
 eiei-mun-vpc-prototype
+eiei-mun-lambda-prototype
 eiei-mun-s3-prototype

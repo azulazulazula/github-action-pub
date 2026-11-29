@@ -1,0 +1,75 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Hello World Lambda whose versioned deployment package comes from the prototype S3 bucket.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
+Parameters:
+  CodeBucket:
+    Type: String
+    Description: Same-region S3 bucket containing the Lambda package.
+  CodeKey:
+    Type: String
+    Description: S3 object key of the deployment ZIP.
+  CodeVersion:
+    Type: String
+    Description: Version of the deployment ZIP to activate.
+
+Resources:
+  FunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Records function output with bounded retention.
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}'
+      RetentionInDays: 7
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allows the function to write only to its own CloudWatch log group.
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-execution'
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: WriteFunctionLogs
+          PolicyDocument:
+            Version: '2012-10-17'
+            Statement:
+              - Effect: Allow
+                Action:
+                  - logs:CreateLogStream
+                  - logs:PutLogEvents
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}:log-stream:*'
+
+  HelloWorldFunction:
+    Type: AWS::Lambda::Function
+    DependsOn: FunctionLogs
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Returns a static greeting when explicitly invoked.
+        must:
+          - Keep the code pinned to a version in the same-region S3 bucket.
+    Properties:
+      FunctionName: !Ref AWS::StackName
+      Runtime: python3.13
+      Handler: index.handler
+      Role: !GetAtt ExecutionRole.Arn
+      Timeout: 3
+      Code:
+        S3Bucket: !Ref CodeBucket
+        S3Key: !Ref CodeKey
+        S3ObjectVersion: !Ref CodeVersion
+
+Outputs:
+  FunctionName:
+    Value: !Ref HelloWorldFunction
