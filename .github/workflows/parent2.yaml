@@ -57,28 +57,15 @@ jobs:
             service=${service^^}
             index=$((index + 1))
             request_id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$index"
-            expected_title="CloudFormation $service request $request_id"
-            previous_title="Change Set $service request $request_id"
-
-            gh workflow run "$workflow" --ref "$TARGET_REF" \
-              --field "service_name=$service" \
-              --field "request_id=$request_id" \
-              --field "phase=deploy" \
-              --field "source_sha=$SOURCE_SHA" > /dev/null
-
-            child_run_id=""
-            for attempt in {1..30}; do
-              child_run_id=$(gh run list --workflow "$workflow" --branch "$TARGET_REF" \
-                --event workflow_dispatch --limit 50 --json databaseId,displayTitle \
-                | jq -r --arg title "$expected_title" --arg previous "$previous_title" \
-                  'map(select(.displayTitle == $title or .displayTitle == $previous))[0].databaseId // empty')
-              [[ -z "$child_run_id" ]] || break
-              sleep 2
-            done
-            if [[ -z "$child_run_id" ]]; then
-              echo "子ワークフローの実行が見つかりません: $expected_title" >&2
-              exit 1
-            fi
+            child_run_id=$(gh api --method POST \
+              -H 'X-GitHub-Api-Version: 2026-03-10' \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/$workflow/dispatches" \
+              --raw-field "ref=$TARGET_REF" \
+              --raw-field "inputs[service_name]=$service" \
+              --raw-field "inputs[request_id]=$request_id" \
+              --raw-field 'inputs[phase]=deploy' \
+              --raw-field "inputs[source_sha]=$SOURCE_SHA" \
+              | jq -er '.workflow_run_id | numbers')
 
             child_url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$child_run_id"
             if gh run watch "$child_run_id" --exit-status --interval 2 > /dev/null 2>&1; then
