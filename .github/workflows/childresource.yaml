@@ -1,6 +1,7 @@
 name: Child resource workflow
 run-name: ${{ inputs.phase != 'echo' && format('CloudFormation {0} request {1}', inputs.service_name, inputs.request_id) || format('Echo {0} from parent {1}', inputs.service_name, inputs.request_id) }}
 
+# 1. トリガーと入力を定義する
 on:
   workflow_dispatch:
     inputs:
@@ -25,6 +26,7 @@ on:
 permissions: {}
 
 jobs:
+  # 2. echo・preview の表示処理を書く
   preview:
     if: inputs.phase != 'deploy'
     runs-on: ubuntu-latest
@@ -43,6 +45,7 @@ jobs:
         if: inputs.phase == 'preview'
         run: printf '%s チェンジセット適用（初回ならスタック作成、既存ならスタック更新）\n' "$SERVICE"
 
+  # 3. main の履歴を検証し、デプロイ計画を作る
   verify-source:
     if: inputs.phase == 'deploy'
     runs-on: ubuntu-latest
@@ -85,6 +88,7 @@ jobs:
             echo "stacks=$(jq -ec '.stacks' <<<"$plan")"
           } >> "$GITHUB_OUTPUT"
 
+  # 4. デプロイ対象とスクリプトを取得し、AWS に認証する
   deploy-stack:
     needs: verify-source
     runs-on: ubuntu-latest
@@ -119,10 +123,12 @@ jobs:
           aws-region: ap-south-1
           allowed-account-ids: "798452926315"
 
+      # 5. Lambda の場合だけ ZIP を S3 に置く
       - name: Lambda の ZIP を S3 にアップロード
         if: needs.verify-source.outputs.service == 'LAMBDA'
         run: bash "$GITHUB_WORKSPACE/workflow-code/.github/scripts/upload-lambda-archive.sh"
 
+      # 6. 計画の順に CloudFormation スタックを適用する
       - name: 定義順に CloudFormation スタックを作成・更新
         env:
           STACK_PLAN: ${{ needs.verify-source.outputs.stacks }}
