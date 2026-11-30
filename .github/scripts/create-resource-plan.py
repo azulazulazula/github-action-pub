@@ -123,19 +123,6 @@ def main() -> int:
             )
         }
 
-        # 依存先が変更された場合、そのリソースを利用する側も実行対象に加える。
-        selected = set(directly_changed)
-        while True:
-            newly_selected = {
-                str(resource["service"])
-                for resource in resources
-                if str(resource["service"]) not in selected
-                and set(resource["dependencies"]) & selected
-            }
-            if not newly_selected:
-                break
-            selected.update(newly_selected)
-
         plan = {
             "changed_paths": changed_paths,
             "changed_services": [
@@ -143,7 +130,7 @@ def main() -> int:
                 for resource in resources
                 if str(resource["service"]) in directly_changed
             ],
-            "execution_order": topological_order(resources, selected),
+            "execution_order": topological_order(resources, directly_changed),
         }
         args.output.parent.mkdir(parents=True, exist_ok=True)
         args.output.write_text(json.dumps(plan, indent=2) + "\n", encoding="utf-8")

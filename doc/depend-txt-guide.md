@@ -1,60 +1,112 @@
 # depend.txt の使い方
 
-## 目的
+[depend.txt](../depend.txt) は、親が使う変更検知・依存順と、本番の子が使うスタック・パラメーターを管理します。[PR から後続ワークフローまでの処理](parent-workflow-design.md) も参照してください。
 
-`depend.txt` は、親ワークフローが変更を検知し、実行する子ワークフローと実行順を決めるための設定ファイルです。AWSリソースの変更パスや依存関係をここにまとめます。
+## 共通ルール
 
-## 記載形式
+各行の列は | で区切ります。列の前後の空白は除去され、空行と行頭が # のコメントは無視されます。サービス名は VPC、ECS、LAMBDA のように英大文字で統一し、数字を使う場合は先頭を英字にします。
 
-1行につき1つのサービスを記載します。
+## [services] 変更検知と実行順
 
-```text
+親が読みます。1行に1サービスを登録します。
+
+~~~text
 # サービス名 | 監視パス | 依存先
 VPC | .github/workflows/cfm/vpc/** | -
-S3 | .github/workflows/cfm/s3/** | -
-EC2 | .github/workflows/cfm/ec2.yml | VPC
-ECS | .github/workflows/cfm/ecs/**,Dockerfile,src/** | VPC
-```
+ECS | .github/workflows/cfm/ecs/**,src/ecs/** | VPC
+~~~
 
-各列の意味は次のとおりです。
+| 列 | 記載ルールと意味 |
+| --- | --- |
+| サービス名 | 一意の名前。親から子の service_name に渡る。 |
+| 監視パス | リポジトリルートからのパスまたはパターン。複数はカンマ区切り。親の起動対象である .github/workflows/cfm/** または src/** の下に監視対象を置く。 |
+| 依存先 | 前提サービスを記載する。複数はカンマ区切り、依存なしは -。依存先は [services] に登録し、循環させない。 |
 
-| 列 | 意味 | 記載例 |
+直接変更されたサービスだけを選び、その中で依存先を先にします。順序に制約がなければ記載順を使います。S3 だけ変更なら S3 のみ、S3 と Lambda の両方なら S3 → LAMBDA です。Lambda だけ変更した場合は、参照先の S3 スタックやバケットを先に用意しておきます。
+
+## [stacks] サービスで適用するスタック
+
+本番の子が読みます。同じサービスに複数行がある場合は、上から順に適用します。
+
+~~~text
+# サービス | 複数スタックがある場合の接尾辞 | テンプレート | IAM capability
+VPC | - | .github/workflows/cfm/vpc/vpc.yml | -
+ECS | infrastructure | .github/workflows/cfm/ecs/ecs-infrastructure.yml | -
+ECS | application | .github/workflows/cfm/ecs/ecs-application.yml | -
+~~~
+
+| 列 | 記載ルールと意味 |
+| --- | --- |
+| サービス | [services] に登録した名前。 |
+| 接尾辞 | 1スタックなら -。複数なら infrastructure や application のような小文字の用途名を使う。生成名は eiei-mun-vpc、eiei-mun-ecs-infrastructure など。 |
+| テンプレート | .github/workflows/cfm/ 配下の実在する .yml または .yaml。 |
+| IAM capability | 不要なら -。IAM リソースを含むテンプレートで必要な場合は、現行実装が受け付ける CAPABILITY_NAMED_IAM。 |
+
+本番の子は dev 環境で ra-men-role を使い、同時実行グループは cfn-<サービス名> を生成します。新サービスのスタック名と、その配下の AWS リソースを操作できる IAM 権限を確認してください。
+
+## [parameters] CloudFormation に渡す値
+
+本番の子が読みます。対象とパラメーター名の組み合わせは1行にします。パラメーターがなければ行は不要です。
+
+~~~text
+# サービス[/接尾辞] | パラメーター名 | 取得元 | 設定値 | 適用時期
+ECS/infrastructure | VpcId | stack-output | VPC:VpcId | all
+ECS/application | ClusterArn | stack-output | ECS/infrastructure:ClusterArn | all
+ECS/application | DesiredCount | literal | 0 | create
+LAMBDA | CodeVersion | env | LAMBDA_CODE_VERSION | all
+~~~
+
+| 列 | 記載ルールと意味 |
+| --- | --- |
+| 対象 | 1スタックならサービス名。接尾辞付きなら ECS/application の形式。 |
+| パラメーター名 | テンプレートの Parameters にあるキーと同じ名前。大文字・小文字も合わせる。 |
+| 取得元・設定値 | 下表の対応で記載する。 |
+| 適用時期 | all は作成と更新で値を解決し、create は作成時だけ値を解決する。更新時に値を指定しない既存パラメーターは、テンプレートに残っていれば前回値を引き継ぐ。 |
+
+| 取得元 | 設定値 | 意味 |
 | --- | --- | --- |
-| サービス名 | 子ワークフローに対応する名前 | `VPC`、`ECS` |
-| 監視パス | 変更を検知するファイルやディレクトリのパターン | `.github/workflows/cfm/vpc/**` |
-| 依存先 | このサービスを利用する前提となるサービス | `VPC`、複数なら `VPC,S3`、依存なしなら `-` |
+| literal | 0 など | 固定値を渡す。 |
+| env | LAMBDA_CODE_VERSION など | 子の実行時に設定済みの環境変数から読む。 |
+| stack-output | VPC:VpcId、ECS/infrastructure:ClusterArn など | 参照先スタックの Outputs から値を読む。参照先は先に利用可能な状態にしておく。 |
+| latest-ec2-image | {"owners":["amazon"],"filters":[{"Name":"state","Values":["available"]}]} 形式の JSON | 指定条件で EC2 AMI を検索し、作成日時が最新の AMI ID を渡す。実際のフィルタは OS やアーキテクチャまで絞る。 |
 
-列は `|` で区切ります。監視パスを複数指定するときはカンマで区切ります。依存先を複数指定するときもカンマで区切ります。空行と、行頭が `#` のコメントは無視されます。
+## 新しいサービスを追加する例
 
-## 実行対象と順序
+例として SQS キューを QUEUE サービスとして追加します。以下は実装例です。
 
-親ワークフローはPRの差分、または手動実行で指定した比較先との差分を監視パスと照合します。一致するサービスを選び、依存関係に沿って順序を決めて子ワークフローを順次実行します。対象がなければ、子ワークフローを起動せず正常終了します。
+1. .github/workflows/cfm/queue/queue.yml を作り、下のテンプレートを置く。
+2. depend.txt の各セクションに下の例の行を追加する。テンプレートで IAM リソースを定義しないので capability は -。
+3. ra-men-role に eiei-mun-queue の CloudFormation 操作と、テンプレートが使う SQS 操作の権限があることを確認する。
+4. リポジトリルートから下のコマンドで、親の対象と本番の子のスタック計画を確認する。
+5. PR でテンプレートと depend.txt を一緒にレビューする。main の親がダミーを指している間、マージ後は「QUEUE」の表示まで確認できる。
 
-- `S3` のテンプレートだけが変わった場合は、`S3` を実行します。
-- `EC2` のテンプレートだけが変わった場合は、`EC2` を実行します。前提となるVPCは既に存在するものとして扱い、毎回VPCを実行しません。
-- `VPC` の監視対象が変わった場合は、VPCと、VPCを依存先に指定したEC2・ECSを実行します。依存関係に沿ってVPCが先になります。
-- 依存関係のないサービス同士は、ファイル内の記載順を同順位の順序決定に使います。
+~~~yaml
+Parameters:
+  VisibilityTimeout:
+    Type: Number
+Resources:
+  Queue:
+    Type: AWS::SQS::Queue
+    Properties:
+      VisibilityTimeout: !Ref VisibilityTimeout
+~~~
 
-この設定では、VPCの監視対象に変更があると、EC2とECSも保守的に再実行対象になります。VPCの変更内容が実際に下流の設定値へ影響するかまでは判定しません。
+~~~text
+[services]
+QUEUE | .github/workflows/cfm/queue/** | -
 
-## 子ワークフローとの対応
+[stacks]
+QUEUE | - | .github/workflows/cfm/queue/queue.yml | -
 
-サービスごとに子ワークフローを作る必要はありません。親は実行計画に含まれるサービス名を入力値として渡し、共通の `.github/workflows/childresource.yaml` を1サービスずつ順番に起動します。
+[parameters]
+QUEUE | VisibilityTimeout | literal | 30 | all
+~~~
 
-たとえば `VPC` と `ECS` が実行対象なら、親は共通ワークフローを2回起動し、それぞれ `service_name=VPC`、`service_name=ECS` を渡します。子ワークフローは受け取ったサービス名を使って処理します。現在はサービス名を表示するだけで、CloudFormationやAWSリソースの操作は行いません。
+~~~bash
+printf '%s\n' '.github/workflows/cfm/queue/queue.yml' > /tmp/queue-changed.txt
+python3 .github/scripts/create-resource-plan.py \
+  --manifest depend.txt --changed-files /tmp/queue-changed.txt --output /tmp/queue-plan.json
+python3 .github/scripts/cloudformation-plan.py --manifest depend.txt --plan-service QUEUE
+~~~
 
-`workflow_dispatch` で起動するため、共通子ワークフローはGitHub Actionsが認識する `.github/workflows/` 直下に置き、既定ブランチに存在させます。
-
-## サービスを追加するとき
-
-1. `depend.txt` にサービス名、監視パス、依存先を追加します。
-2. 依存先のサービス名が `depend.txt` に定義されていることを確認します。
-3. 子ワークフローで個別処理が必要な場合は、共通の `.github/workflows/childresource.yaml` にサービス名に応じた処理を追加します。
-
-サービス名は親から `service_name` 入力として共通ワークフローへ渡されます。子ワークフローのファイルをサービスごとに追加する必要はありません。
-
-## トリガー
-
-親ワークフローは、`main` 宛てのPRでレビューが承認されたときに実行対象になります。レビューがコメントや変更要求の場合、ジョブは実行されません。承認後、PRの差分をこのファイルの監視パスと照合します。
-
-手動実行では `compare_to` に比較基準のブランチを指定できます（既定値は `main`）。たとえば、`main` 上で `compare_to=main` のまま手動実行すると差分がなく、子は起動しません。
+親の execution_order に QUEUE、本番子の計画に eiei-mun-queue が出れば、サービスとスタックの登録を確認できます。テンプレートとパラメーター名も確認し、スタックの実適用は本番の子を使う環境で行います。

@@ -53,11 +53,10 @@ def stack_name(reference: str) -> str:
 def deployment_plan(manifest: Path, service: str) -> dict:
     stacks = []
     seen = set()
-    concurrency_group = None
     for line_number, fields in manifest_rows(manifest, "[stacks]"):
-        if len(fields) != 5 or not all(fields):
-            raise ValueError(f"{manifest}:{line_number}: expected five nonempty fields")
-        owner, suffix, template, capability, group = fields
+        if len(fields) != 4 or not all(fields):
+            raise ValueError(f"{manifest}:{line_number}: expected four nonempty fields")
+        owner, suffix, template, capability = fields
         reference = owner if suffix == "-" else f"{owner}/{suffix}"
         name = stack_name(reference)
         if name in seen:
@@ -75,13 +74,10 @@ def deployment_plan(manifest: Path, service: str) -> dict:
             raise ValueError(f"{manifest}:{line_number}: invalid CloudFormation template {template}")
         if capability not in {"-", "CAPABILITY_NAMED_IAM"}:
             raise ValueError(f"{manifest}:{line_number}: unsupported capability {capability}")
-        if concurrency_group is not None and concurrency_group != group:
-            raise ValueError(f"{manifest}:{line_number}: one concurrency group is required per service")
-        concurrency_group = group
         stacks.append({"name": name, "template": template, "capability": capability})
-    if concurrency_group is None:
+    if not stacks:
         raise ValueError(f"{manifest}: no stacks defined for {service}")
-    return {"group": concurrency_group, "stacks": stacks}
+    return {"stacks": stacks}
 
 
 def resolve_parameters(manifest: Path, name: str, creating: bool) -> dict[str, str]:
