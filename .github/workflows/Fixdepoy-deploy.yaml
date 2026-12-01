@@ -1,11 +1,16 @@
 name: Fixdepoy deploy
-run-name: Fixdepoy deploy ${{ inputs.changed_file }}
+run-name: Fixdepoy deploy ${{ inputs.request_id }}
 
 on:
   workflow_dispatch:
     inputs:
       changed_file:
         description: cfnFIX の変更ファイル
+        required: true
+        type: string
+
+      request_id:
+        description: 親の実行ごとに一意のリクエスト ID
         required: true
         type: string
 
