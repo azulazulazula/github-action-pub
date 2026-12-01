@@ -1,0 +1,21 @@
+name: Fixdepoy deploy
+run-name: Fixdepoy deploy ${{ inputs.changed_file }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      changed_file:
+        description: cfnFIX の変更ファイル
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 変更されたファイルパスを表示
+        env:
+          CHANGED_FILE: ${{ inputs.changed_file }}
+        run: printf '%s\n' "$CHANGED_FILE"

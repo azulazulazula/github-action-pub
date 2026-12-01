@@ -1,0 +1,20 @@
+Fixdepoy のワークフローと必須ファイル
+
+親ワークフロー
+  .github/workflows/Fixdepoy.yaml
+  main への push で cfnFIX 配下の変更を検知し、依存順に子を起動する。
+  dependency.json だけの変更では起動しない。
+
+子ワークフロー
+  .github/workflows/Fixdepoy-deploy.yaml
+  変更ファイルのパスをログに表示する。
+
+必須ファイル
+  .github/scripts/plan-fixdepoy.py
+    Git の差分と dependency.json から、変更された対象だけを依存順に並べる。
+  .github/workflows/cfnFIX/dependency.json
+    コンポーネント名と depends_on を定義する。EC2 の依存先は VPC。
+  .github/workflows/cfnFIX/VPC.yaml
+  .github/workflows/cfnFIX/S3.yaml
+  .github/workflows/cfnFIX/EC2.yaml
+    コンポーネントごとのトリガーファイル。コンポーネント名をファイル名に使う。
