@@ -29,7 +29,7 @@ jobs:
           AFTER_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          python3 .github/scripts/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
+          python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
             > "$RUNNER_TEMP/fixdepoy-components.txt"
           {
             printf 'components<<FIXDEPOY_COMPONENTS_END\n'
