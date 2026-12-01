@@ -1,0 +1,63 @@
+name: Fixdepoy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cfnFIX/**'
+      - '!.github/workflows/cfnFIX/dependency.json'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: 変更されたコンポーネントを依存順に並べる
+    runs-on: ubuntu-latest
+    outputs:
+      components: ${{ steps.plan.outputs.components }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: デプロイ計画を作成
+        id: plan
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 .github/scripts/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
+            > "$RUNNER_TEMP/fixdepoy-components.txt"
+          components=$(jq -Rsc 'split("\n") | map(select(length > 0))' "$RUNNER_TEMP/fixdepoy-components.txt")
+          printf 'components=%s\n' "$components" >> "$GITHUB_OUTPUT"
+          printf 'デプロイ順: %s\n' "$components"
+
+  deploy:
+    name: 変更ファイルごとに子を実行
+    needs: plan
+    if: needs.plan.outputs.components != '[]'
+    runs-on: ubuntu-latest
+    permissions:
+      actions: write
+    steps:
+      - name: 依存順に子を起動して完了を待つ
+        env:
+          GH_TOKEN: ${{ github.token }}
+          COMPONENTS: ${{ needs.plan.outputs.components }}
+        run: |
+          set -euo pipefail
+          jq -r '.[]' <<< "$COMPONENTS" > "$RUNNER_TEMP/fixdepoy-order.txt"
+          while IFS= read -r component; do
+            path=".github/workflows/cfnFIX/$component.yaml"
+            run_id=$(gh api --method POST \
+              -H 'X-GitHub-Api-Version: 2026-03-10' \
+              "repos/$GITHUB_REPOSITORY/actions/workflows/Fixdepoy-deploy.yaml/dispatches" \
+              --raw-field "ref=$GITHUB_REF_NAME" \
+              --raw-field "inputs[changed_file]=$path" \
+              | jq -er '.workflow_run_id | numbers')
+            printf '%s: %s/%s/actions/runs/%s\n' "$path" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run_id"
+            gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 2
+          done < "$RUNNER_TEMP/fixdepoy-order.txt"
