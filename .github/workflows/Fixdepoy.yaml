@@ -31,14 +31,18 @@ jobs:
           set -euo pipefail
           python3 .github/scripts/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
             > "$RUNNER_TEMP/fixdepoy-components.txt"
-          components=$(jq -Rsc 'split("\n") | map(select(length > 0))' "$RUNNER_TEMP/fixdepoy-components.txt")
-          printf 'components=%s\n' "$components" >> "$GITHUB_OUTPUT"
-          printf 'デプロイ順: %s\n' "$components"
+          {
+            printf 'components<<FIXDEPOY_COMPONENTS_END\n'
+            cat "$RUNNER_TEMP/fixdepoy-components.txt"
+            printf 'FIXDEPOY_COMPONENTS_END\n'
+          } >> "$GITHUB_OUTPUT"
+          printf 'デプロイ順:\n'
+          cat "$RUNNER_TEMP/fixdepoy-components.txt"
 
   deploy:
     name: 変更ファイルごとに子を実行
     needs: plan
-    if: needs.plan.outputs.components != '[]'
+    if: needs.plan.outputs.components != ''
     runs-on: ubuntu-latest
     permissions:
       actions: write
@@ -49,15 +53,33 @@ jobs:
           COMPONENTS: ${{ needs.plan.outputs.components }}
         run: |
           set -euo pipefail
-          jq -r '.[]' <<< "$COMPONENTS" > "$RUNNER_TEMP/fixdepoy-order.txt"
+          workflow=Fixdepoy-deploy.yaml
+          index=0
           while IFS= read -r component; do
             path=".github/workflows/cfnFIX/$component.yaml"
-            run_id=$(gh api --method POST \
-              -H 'X-GitHub-Api-Version: 2026-03-10' \
-              "repos/$GITHUB_REPOSITORY/actions/workflows/Fixdepoy-deploy.yaml/dispatches" \
-              --raw-field "ref=$GITHUB_REF_NAME" \
-              --raw-field "inputs[changed_file]=$path" \
-              | jq -er '.workflow_run_id | numbers')
+            index=$((index + 1))
+            request_id="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$index"
+            expected_title="Fixdepoy deploy $request_id"
+
+            gh workflow run "$workflow" \
+              --repo "$GITHUB_REPOSITORY" --ref "$GITHUB_REF_NAME" \
+              --raw-field "changed_file=$path" --raw-field "request_id=$request_id"
+
+            run_id=
+            for attempt in {1..30}; do
+              run_id=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow "$workflow" \
+                --branch "$GITHUB_REF_NAME" --event workflow_dispatch --limit 100 \
+                --json databaseId,displayTitle \
+                --template '{{range .}}{{.databaseId}}{{"\t"}}{{.displayTitle}}{{"\n"}}{{end}}' \
+                | awk -F '\t' -v title="$expected_title" '$2 == title { print $1 }')
+              [[ -z "$run_id" ]] || break
+              if [[ "$attempt" != 30 ]]; then sleep 2; fi
+            done
+            if [[ ! "$run_id" =~ ^[0-9]+$ ]]; then
+              printf '子の実行を1件に特定できません: %s\n' "$expected_title" >&2
+              exit 1
+            fi
+
             printf '%s: %s/%s/actions/runs/%s\n' "$path" "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$run_id"
             gh run watch "$run_id" --repo "$GITHUB_REPOSITORY" --exit-status --interval 2
-          done < "$RUNNER_TEMP/fixdepoy-order.txt"
+          done <<< "$COMPONENTS"
