@@ -56,6 +56,29 @@ on:
 3. Python 標準の `json` で設定を読み、`graphlib.TopologicalSorter` で依存順を作る。順序を作ってから変更対象だけに絞り、1行に1件ずつ出力する。未知の依存先や循環を見つけたら、エラーを出して止める。
 4. 親のジョブ ID と、スクリプトを実行するステップの `id` をそれぞれ `plan` にする。スクリプトの出力を1行1件のまま、`components<<FIXDEPOY_COMPONENTS_END` と `FIXDEPOY_COMPONENTS_END` で囲んで `GITHUB_OUTPUT` に追記する。ジョブの `outputs.components` を `steps.plan.outputs.components` に結び付ける。0件のときは空文字を出力する。
 
+### 注意　別のジョブに値を渡すときの ID と名前
+
+この構成では `plan` と `deploy` が別のランナーで動く。Bash 変数、`GITHUB_ENV`、`RUNNER_TEMP` のファイルが届く範囲を混同しない。`GITHUB_ENV` は同じジョブの後続ステップ用で、`RUNNER_TEMP` のファイルも別ジョブからは読めない。計画は次の順で値として渡す。
+
+```text
+plan のステップが GITHUB_OUTPUT に components を書く
+  → plan ジョブの outputs.components に公開する
+  → deploy ジョブが needs.plan.outputs.components を読む
+  → deploy の env に COMPONENTS として設定し、Bash が "$COMPONENTS" を読む
+```
+
+| 記述 | 役割 |
+| --- | --- |
+| `jobs:` 配下の `plan:` | ジョブ ID。`needs: plan` と `needs.plan.outputs.components` の `plan` が指す |
+| `steps:` 配下の `id: plan` | ステップ ID。`steps.plan.outputs.components` の `plan` が指す |
+| `name: デプロイ計画を作成` | Actions 画面の表示名。変更しても上の参照は変わらない |
+| `components` / `COMPONENTS` | 前者は出力のキー、後者は受け取り側の環境変数名 |
+
+ジョブ ID とステップ ID がどちらも `plan` なのはこの実装で同じ文字列を使っているため。`steps.plan` と `needs.plan` は別のものを参照する。たとえばステップの `id` を `make-plan` に変えたら `steps.make-plan.outputs.components` を更新する。`needs: plan` はそのままでよい。
+
+計画ログに値が出るのに `deploy` がスキップされる場合は、`GITHUB_OUTPUT` に書いたキー、ジョブの `outputs`、受け取り側の `needs` の順に照合する。複数行を渡す場合は開始と終了の区切りが同じかを確認する。2件で試すときは `deploy` 側で一時的に `printf '%s\n' "$COMPONENTS"` を実行し、2行が順番どおり届くところまで確認する。
+
+
 | 試す差分 | 期待する出力 |
 | --- | --- |
 | EC2 だけ | 1行目に `EC2` |
@@ -67,7 +90,7 @@ on:
 
 ## 作業5　ファイルパスを表示する子ワークフローを書く
 
-1. `.github/workflows/Fixdepoy-deploy.yaml` を作る。`workflow_dispatch` に必須の文字列入力 `changed_file` と `request_id` を定義する。`run-name` は `Fixdepoy deploy ${{ inputs.request_id }}` にする。親がこの名前で子を探す。
+1. `.github/workflows/Fixdepoy-deploy.yaml` を作る。`workflow_dispatch` に必須の文字列入力 `changed_file` と `request_id` を定義する。`run-name` は `Fixdepoy deploy ${{ inputs.request_id }}` にする。親がこの名前で子を探す。親の環境変数は子に引き継がれないため、値は起動時の入力で渡す。`run-name` は実行一覧の名前で、ジョブやステップの `name` とは別。
 2. `deploy` ジョブを作り、入力を環境変数 `CHANGED_FILE` で受け取る。ステップは `printf '%s\n' "$CHANGED_FILE"` とする。子は `permissions: {}` で動かす。
 3. 子の定義を検証用リポジトリのデフォルトブランチに置き、Actions 画面から手動起動する。`changed_file` に実際のトリガーファイルのパスを、`request_id` に `manual-test-1` などの確認用文字列を入れる。
 
@@ -86,6 +109,7 @@ on:
 仕様を確認するページ
 
 - [GitHub Actions のパスフィルター](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/trigger-a-workflow)
+- [GitHub Actions のジョブ間の出力](https://docs.github.com/en/actions/how-tos/write-workflows/choose-what-workflows-do/pass-job-outputs)
 - [GitHub Actions の複数行出力](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands#multiline-strings)
 - [gh workflow run](https://cli.github.com/manual/gh_workflow_run)
 - [gh run list](https://cli.github.com/manual/gh_run_list)
