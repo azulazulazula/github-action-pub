@@ -52,7 +52,7 @@ on:
 ## 作業4　変更された対象を選び、依存順に並べる
 
 1. 親のジョブに `actions/checkout` を追加し、`fetch-depth: 0` を指定する。push 前の SHA は `github.event.before`、push 後の SHA は `github.sha` から取得し、環境変数でスクリプトに渡す。
-2. `.github/scripts/plan-fixdepoy.py` を作る。2つの SHA の間を `git diff --name-only` で調べ、`cfnFIX/<名前>.yaml` の変更をコンポーネント名に変換する。設定ファイルは除外する。
+2. `.github/scriptFIX/plan-fixdepoy.py` を作る。2つの SHA の間を `git diff --name-only` で調べ、`cfnFIX/<名前>.yaml` の変更をコンポーネント名に変換する。設定ファイルは除外する。
 3. Python 標準の `json` で設定を読み、`graphlib.TopologicalSorter` で依存順を作る。順序を作ってから変更対象だけに絞り、1行に1件ずつ出力する。未知の依存先や循環を見つけたら、エラーを出して止める。
 4. 親のジョブ ID と、スクリプトを実行するステップの `id` をそれぞれ `plan` にする。スクリプトの出力を1行1件のまま、`components<<FIXDEPOY_COMPONENTS_END` と `FIXDEPOY_COMPONENTS_END` で囲んで `GITHUB_OUTPUT` に追記する。ジョブの `outputs.components` を `steps.plan.outputs.components` に結び付ける。0件のときは空文字を出力する。
 

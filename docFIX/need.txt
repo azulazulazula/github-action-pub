@@ -1,0 +1,57 @@
+Fixdepoy のワークフローと必須ファイル
+
+親ワークフロー
+  .github/workflows/Fixdepoy.yaml
+  main への push で cfnFIX 配下の変更を検知し、依存順に子を起動する。
+  dependency.json だけの変更では起動しない。
+
+子ワークフロー
+  .github/workflows/Fixdepoy-deploy.yaml
+  変更ファイルのパスをログに表示する。
+
+必須ファイル
+  .github/scriptFIX/plan-fixdepoy.py
+    Git の差分と dependency.json から、変更された対象だけを依存順に並べる。
+  .github/workflows/cfnFIX/dependency.json
+    コンポーネント名と depends_on を定義する。EC2 の依存先は VPC。
+  .github/workflows/cfnFIX/VPC.yaml
+  .github/workflows/cfnFIX/S3.yaml
+  .github/workflows/cfnFIX/EC2.yaml
+    コンポーネントごとのトリガーファイル。コンポーネント名をファイル名に使う。
+
+参考情報　CloudFormation のチェンジセットを作る
+
+  Fixdepoy の子を CloudFormation 版にするときは、対象コンポーネントを既存のテンプレートと
+  スタック名に対応付け、AWS CLI でチェンジセットを作る。CFN の YAML は file:// で直接渡せる。
+  計画スクリプトは引き続き Git の差分と dependency.json を読む。
+
+  既存スタック（UPDATE）の例。stack と template には対象の値を入れる。
+
+    change_set_id=$(aws cloudformation create-change-set \
+      --stack-name "$stack" \
+      --change-set-name "fixdepoy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
+      --change-set-type UPDATE \
+      --template-body "file://$template" \
+      --query Id --output text)
+
+    aws cloudformation wait change-set-create-complete \
+      --change-set-name "$change_set_id"
+
+    aws cloudformation describe-change-set \
+      --change-set-name "$change_set_id" \
+      --query 'Changes[].ResourceChange.{Action:Action,Resource:LogicalResourceId,Replacement:Replacement}' \
+      --output table
+
+  新規スタックは CREATE を指定する。スタックの有無と必須パラメーターは、既存の
+  apply-cloudformation-plan.sh の判定と cloudformation-plan.py の解決処理を再利用できる。
+  対象に応じて --parameters や --capabilities を渡す。
+
+  待機に失敗したら describe-change-set で Status と StatusReason を確認する。
+  差分なしと確認できた場合だけ成功扱いにし、それ以外は失敗として止める。
+  レビュー段階では execute-change-set を呼ばない。たとえば EC2 が新規 VPC の出力を
+  必要とする場合、VPC の適用が完了してから EC2 のチェンジセットを作る。
+
+  AWS CLI リファレンス
+    https://docs.aws.amazon.com/cli/latest/reference/cloudformation/create-change-set.html
+    https://docs.aws.amazon.com/cli/latest/reference/cloudformation/wait/change-set-create-complete.html
+    https://docs.aws.amazon.com/cli/latest/reference/cloudformation/describe-change-set.html
