@@ -4,6 +4,17 @@
 
 各作業は、完了条件を満たしてから次へ進む。段階ごとに、変更ファイルと確認結果が分かる状態にする。文中の VPC・S3・EC2 は例で、実際の名前と依存関係は作業1の調査結果を使う。
 
+## 作業指示とサンプルの対応
+
+| 作業 | 参照する実装例 | 検証用リポジトリで行うこと |
+| --- | --- | --- |
+| 3 | [SAMPLE3-step3.yaml](../.github/workflows/sample/SAMPLE3-step3.yaml) | 作業2の `cfnFIX/` を用意して、例を `.github/workflows/Fixdepoy.yaml` に置く。 |
+| 4 | [SAMPLE3-step4.yaml](../.github/workflows/sample/SAMPLE3-step4.yaml) | 作業3の親を同じパスで更新する。作業2の `cfnFIX/` は使い続け、[計画スクリプトの例](../.github/scriptFIX/plan-fixdepoy.py) を `.github/scriptFIX/plan-fixdepoy.py` に置く。 |
+| 5 | [SAMPLE3-step5.yaml](../.github/workflows/sample/SAMPLE3-step5.yaml) | 作業4の親・スクリプト・設定を保ったまま、例を `.github/workflows/Fixdepoy-deploy.yaml` として追加する。子を手動で動かす。 |
+| 6 | [完成版の親](../.github/workflows/Fixdepoy.yaml)・[完成版の子](../.github/workflows/Fixdepoy-deploy.yaml) | 作業4の親に `deploy` ジョブを追加する。作業5の子に、計画から1件ずつ渡す。 |
+
+サンプルを試すときは、表の配置先にコピーする。作業3と4は同じ親ファイルの途中版なので、同時に2本置く必要はない。
+
 ## 作業1　どれを先に実行するか調べる
 
 1. Fixdepoy で扱うコンポーネントを書き出す。
@@ -113,6 +124,8 @@ plan のステップが GITHUB_OUTPUT に components を書く
 
 ## 作業5　ファイルパスを表示する子ワークフローを書く
 
+作業4の計画は親に残す。この段階で追加する子は、手動入力を使って単体で確認する。
+
 1. `.github/workflows/Fixdepoy-deploy.yaml` を作る。`workflow_dispatch` に必須の文字列入力 `changed_file` と `request_id` を定義する。`run-name` は `Fixdepoy deploy ${{ inputs.request_id }}` にする。親がこの名前で子を探す。親の環境変数は子に引き継がれないため、値は起動時の入力で渡す。`run-name` は実行一覧の名前で、ジョブやステップの `name` とは別。
 2. `deploy` ジョブを作り、入力を環境変数 `CHANGED_FILE` で受け取る。ステップは `printf '%s\n' "$CHANGED_FILE"` とする。子は `permissions: {}` で動かす。
 3. 子の定義を検証用リポジトリのデフォルトブランチに置き、Actions 画面から手動起動する。`changed_file` に実際のトリガーファイルのパスを、`request_id` に `manual-test-1` などの確認用文字列を入れる。
@@ -120,6 +133,8 @@ plan のステップが GITHUB_OUTPUT に components を書く
 **完了条件**　子のログに、入力したファイルパスが1行表示される。
 
 ## 作業6　親から子を1件ずつ呼ぶ
+
+作業4の親の `plan` ジョブが出した `components` を、この作業で初めて作業5の子につなぐ。ここまでで、変更検知 → 依存順の計画 → 子の順次起動 → ファイルパスの表示が通る。
 
 1. 親に `deploy` ジョブを追加し、`needs: plan` を設定する。条件を `needs.plan.outputs.components != ''` とし、対象があるときだけジョブを実行する。計画は環境変数 `COMPONENTS` に渡し、Bash で上から1行ずつ読む。
 2. 子を起動するジョブに `actions: write` を設定し、`GH_TOKEN` に `github.token` を渡す。1件ごとに親の実行 ID、実行試行番号、連番をハイフンでつなぎ、`request_id` を作る。
