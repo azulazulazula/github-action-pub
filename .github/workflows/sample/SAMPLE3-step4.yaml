@@ -1,0 +1,45 @@
+# 作業4までのサンプル。検証用リポジトリでは .github/workflows/Fixdepoy.yaml として置く。
+# 作業指示: doc/Fixdepoy作業指示.md の「作業4」。
+# 作業3の親を同じファイル名で更新する。作業2の cfnFIX は続けて使う。
+# .github/scriptFIX/plan-fixdepoy.py と cfnFIX/dependency.json を先に用意する。
+# 計画をログとジョブ出力に書くところまで。子ワークフローの接続は作業6で行う。
+name: Fixdepoy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cfnFIX/**'
+      - '!.github/workflows/cfnFIX/dependency.json'
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    name: 変更されたコンポーネントを依存順に並べる
+    runs-on: ubuntu-latest
+    outputs:
+      components: ${{ steps.plan.outputs.components }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: デプロイ計画を作成
+        id: plan
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
+            > "$RUNNER_TEMP/fixdepoy-components.txt"
+          {
+            printf 'components<<FIXDEPOY_COMPONENTS_END\n'
+            cat "$RUNNER_TEMP/fixdepoy-components.txt"
+            printf 'FIXDEPOY_COMPONENTS_END\n'
+          } >> "$GITHUB_OUTPUT"
+          printf 'デプロイ順:\n'
+          cat "$RUNNER_TEMP/fixdepoy-components.txt"

@@ -1,0 +1,22 @@
+# 作業3までのサンプル。検証用リポジトリでは .github/workflows/Fixdepoy.yaml として置く。
+# 作業指示: doc/Fixdepoy作業指示.md の「作業3」。
+# 作業2で作った cfnFIX のトリガーファイルを変更すると起動する。
+name: Fixdepoy
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - '.github/workflows/cfnFIX/**'
+      - '!.github/workflows/cfnFIX/dependency.json'
+
+permissions:
+  contents: read
+
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    steps:
+      - name: 起動を確認する
+        run: echo "Fixdepoy started"
