@@ -51,10 +51,34 @@ on:
 
 ## 作業4　変更された対象を選び、依存順に並べる
 
-1. 親のジョブに `actions/checkout` を追加し、`fetch-depth: 0` を指定する。push 前の SHA は `github.event.before`、push 後の SHA は `github.sha` から取得し、環境変数でスクリプトに渡す。
-2. `.github/scriptFIX/plan-fixdepoy.py` を作る。2つの SHA の間を `git diff --name-only` で調べ、`cfnFIX/<名前>.yaml` の変更をコンポーネント名に変換する。設定ファイルは除外する。
-3. Python 標準の `json` で設定を読み、`graphlib.TopologicalSorter` で依存順を作る。順序を作ってから変更対象だけに絞り、1行に1件ずつ出力する。未知の依存先や循環を見つけたら、エラーを出して止める。
-4. 親のジョブ ID と、スクリプトを実行するステップの `id` をそれぞれ `plan` にする。スクリプトの出力を1行1件のまま、`components<<FIXDEPOY_COMPONENTS_END` と `FIXDEPOY_COMPONENTS_END` で囲んで `GITHUB_OUTPUT` に追記する。ジョブの `outputs.components` を `steps.plan.outputs.components` に結び付ける。0件のときは空文字を出力する。
+1. **計画スクリプトの入口を作る。** `.github/scriptFIX/plan-fixdepoy.py` を作る。`argparse` で push 前の SHA を `before`、push 後の SHA を `after` として、この順で受け取る。
+2. **JSON からコンポーネントを読む。** `.github/workflows/cfnFIX/dependency.json` を `json.loads` で読み、`components` が空でない辞書であることを確認する。各コンポーネントの `depends_on` が既知のコンポーネント名のリストであることも確認する。
+3. **ファイル名との対応と依存順を作る。** 各名前から `.github/workflows/cfnFIX/<名前>.yaml` を組み立て、パスからコンポーネント名を引ける辞書を作る。コンポーネント名と `depends_on` の辞書は `graphlib.TopologicalSorter` に渡し、全体の順序を得る。依存が循環していたらエラーにする。
+4. **Git から変更パスを取る。** 2つの SHA の間を `git diff --name-only --no-renames -z <before> <after> -- .github/workflows/cfnFIX` で調べ、NUL 区切りでパスに分ける。`before` が40桁のゼロなら `git hash-object -t tree --stdin` に空入力を渡して空のツリー ID を取得し、その ID を比較元にする。
+5. **変更された対象だけを残す。** 変更パスを手順3の辞書でコンポーネント名に変換する。`dependency.json` は対象から外す。変更後も存在する未登録ファイルが見つかったら、そのパスを示してエラーにする。手順3で得た依存順から、変更されたコンポーネントだけを残す。
+6. **スクリプトの出力を決めて、手元で試す。** 標準出力にコンポーネント名を1行ずつ出す。0件なら何も出力しない。設定の不備や Git コマンドの失敗は標準エラーに理由を出し、終了コードを非ゼロにする。検証用リポジトリのルートで、変更前のコミット ID を BEFORE_SHA、変更後のコミット ID を AFTER_SHA に設定してから、次のコマンドを実行する。期待値は下の表で確認する。
+
+   ```bash
+   python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA"
+   ```
+
+7. **親で必要な履歴を取得する。** `Fixdepoy.yaml` の `jobs:` 配下で、作業3のジョブ ID を `plan` にする。そのジョブの最初のステップに `actions/checkout` を置き、`fetch-depth: 0` と `persist-credentials: false` を指定する。
+8. **親から計画スクリプトを呼ぶ。** 作業3の echo ステップを外し、checkout の次に `id: plan` のステップを追加する。ステップの `env:` に `BEFORE_SHA: ${{ github.event.before }}` と `AFTER_SHA: ${{ github.sha }}` を設定する。`run: |` に次を置き、ローカルで確認した計画が Actions のログにも表示されることを確認する。
+
+   ```bash
+   set -euo pipefail
+   python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
+     > "$RUNNER_TEMP/fixdepoy-components.txt"
+   {
+     printf 'components<<FIXDEPOY_COMPONENTS_END\n'
+     cat "$RUNNER_TEMP/fixdepoy-components.txt"
+     printf 'FIXDEPOY_COMPONENTS_END\n'
+   } >> "$GITHUB_OUTPUT"
+   printf 'デプロイ順:\n'
+   cat "$RUNNER_TEMP/fixdepoy-components.txt"
+   ```
+
+9. **計画をジョブの出力として公開する。** `jobs.plan` の中に、`steps:` と同じ深さで `outputs:` を置く。その下に `components: ${{ steps.plan.outputs.components }}` を書く。作業6ではこの値を `needs.plan.outputs.components` で受け取る。
 
 ### 注意　別のジョブに値を渡すときの ID と名前
 
@@ -78,7 +102,6 @@ plan のステップが GITHUB_OUTPUT に components を書く
 
 計画ログに値が出るのに `deploy` がスキップされる場合は、`GITHUB_OUTPUT` に書いたキー、ジョブの `outputs`、受け取り側の `needs` の順に照合する。複数行を渡す場合は開始と終了の区切りが同じかを確認する。2件で試すときは `deploy` 側で一時的に `printf '%s\n' "$COMPONENTS"` を実行し、2行が順番どおり届くところまで確認する。
 
-
 | 試す差分 | 期待する出力 |
 | --- | --- |
 | EC2 だけ | 1行目に `EC2` |
@@ -86,7 +109,7 @@ plan のステップが GITHUB_OUTPUT に components を書く
 | 設定ファイルだけを変更して計画スクリプトを直接実行 | 出力なし。親のジョブ出力は空文字 |
 | 依存関係が循環する設定を計画スクリプトに渡す | エラー終了 |
 
-**完了条件**　対象の選択と順序を上の例に相当する差分で確認できる。
+**完了条件**　手元で表の結果を確認し、Actions の計画ログでも対象と順番が一致する。ジョブの出力名が components になっていることを確認する。
 
 ## 作業5　ファイルパスを表示する子ワークフローを書く
 
