@@ -40,3 +40,5 @@ Resources:
 Outputs:
   BucketName:
     Value: !Ref TestBucket
+
+# Recheck Fixdepoy after granting DescribeStacks for the S3TEST stack.
