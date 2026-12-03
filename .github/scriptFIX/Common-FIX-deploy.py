@@ -1,4 +1,4 @@
-"""Report the Fixdepoy change-set type and validate templates and optionally deploy one selected test component."""
+"""Report stack status and validate templates for the selected Fixdepoy components."""
 
 import argparse
 import json
@@ -81,18 +81,13 @@ def main() -> int:
     parser.add_argument("--template-root", type=Path, required=True)
     parser.add_argument("--stack-prefix", required=True)
     parser.add_argument("--parameters-dir", type=Path, required=True)
-    parser.add_argument("--apply-s3test", action="store_true")
     args = parser.parse_args()
 
     try:
         if not args.parameters_dir.is_dir():
             raise ValueError(f"parameters directory does not exist: {args.parameters_dir}")
         stacks = load_stacks(args.manifest, args.stack_prefix)
-        components = sys.stdin.read().splitlines()
-        if args.apply_s3test and components != ["S3TEST"]:
-            raise ValueError("the apply test requires exactly one component: S3TEST")
-        deployments: list[list[str]] = []
-        for component in components:
+        for component in sys.stdin.read().splitlines():
             print(f"対象: {(args.trigger_root / f'{component}.yaml').as_posix()}", flush=True)
             if component not in stacks:
                 raise ValueError(f"{args.manifest}: no stacks defined for {component}")
@@ -112,23 +107,12 @@ def main() -> int:
                 print(f"予定: {operation} {name} (状態: {status}, テンプレート: {template})", flush=True)
                 keys = validate_template(template)
                 unmatched.difference_update(keys)
-                if args.apply_s3test:
-                    if stacks[component] != [(args.stack_prefix + "s3test", args.trigger_root / "S3TEST.yaml")]:
-                        raise ValueError("the apply test requires the dedicated S3TEST stack and template")
-                    command = [
-                        "aws", "cloudformation", "deploy", "--stack-name", name,
-                        "--template-file", template.as_posix(), "--no-fail-on-empty-changeset", "--no-cli-pager",
-                    ]
-                    overrides = [f"{key}={value}" for key, value in parameters.items() if key in keys]
-                    if overrides:
-                        command.extend(["--parameter-overrides", *overrides])
-                    deployments.append(command)
             if unmatched:
                 raise ValueError(f"{parameter_file}: undefined parameters: {', '.join(sorted(unmatched))}")
             print(f"入力パラメーター: {', '.join(sorted(parameters)) or 'なし'}", flush=True)
-        for command in deployments:
-            print(f"適用: {command[4]}", flush=True)
-            subprocess.run(command, check=True)
+        # チェンジセットの作成と実行を伴うため、試験適用は停止中。
+        # subprocess.run(["aws", "cloudformation", "deploy", "--stack-name", name,
+        #                 "--template-file", template.as_posix()], check=True)
     except subprocess.CalledProcessError as error:
         print(f"Fixdepoy: AWS CLI が終了コード {error.returncode} で失敗しました。", file=sys.stderr)
         return 1
