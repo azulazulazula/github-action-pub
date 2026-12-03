@@ -41,4 +41,4 @@ Outputs:
   BucketName:
     Value: !Ref TestBucket
 
-# Recheck Fixdepoy after granting DescribeStacks for the S3TEST stack.
+# Recheck Fixdepoy after granting scoped change set permissions for S3TEST.
