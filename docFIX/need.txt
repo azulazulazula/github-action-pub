@@ -5,7 +5,7 @@ Fixdepoy のワークフローと必須ファイル
   main への push で cfnFIX 配下の変更を検知する。
   plan の出力を同じワークフローの deploy が受け取り、対象パスを依存順に dry-run する。
   dependency.json だけの変更では起動しない。
-  main で手動起動した場合だけ、検証用の S3TEST を dev に実適用する。
+  main で手動起動した場合は、検証用の S3TEST だけを確認する。
 
 仕様
   docFIX/仕様.md
