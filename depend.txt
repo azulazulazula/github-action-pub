@@ -11,6 +11,7 @@ LAMBDA | .github/workflows/cfm/lamda.yaml,src/lambda/** | S3
 [stacks]
 VPC | - | .github/workflows/cfm/vpc/vpc.yml | -
 S3 | - | .github/workflows/cfm/s3/s3.yml | -
+S3TEST | - | .github/workflows/cfnFIX/S3TEST.yaml | -
 EC2 | - | .github/workflows/cfm/ec2.yml | -
 ECS | infrastructure | .github/workflows/cfm/ecs/ecs-infrastructure.yml | -
 ECS | application | .github/workflows/cfm/ecs/ecs-application.yml | -

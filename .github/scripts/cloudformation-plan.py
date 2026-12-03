@@ -66,7 +66,7 @@ def deployment_plan(manifest: Path, service: str) -> dict:
             continue
         path = Path(template)
         if (
-            not path.is_relative_to(".github/workflows/cfm")
+            not any(path.is_relative_to(root) for root in (".github/workflows/cfm", ".github/workflows/cfnFIX"))
             or ".." in path.parts
             or path.suffix not in {".yml", ".yaml"}
             or not path.is_file()
