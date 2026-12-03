@@ -1,6 +1,6 @@
 {
   "components": {
-    "VPC": { "depends_on": [] },
+    "VPC": { "depends_on": ["S3"] },
     "S3": { "depends_on": [] },
     "EC2": { "depends_on": ["VPC"] }
   }
