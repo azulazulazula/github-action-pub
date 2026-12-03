@@ -1,6 +1,7 @@
 name: Fixdepoy
 
 on:
+  workflow_dispatch:
   push:
     branches: [main]
     paths:
@@ -12,6 +13,7 @@ permissions:
 
 jobs:
   plan:
+    if: github.ref == 'refs/heads/main'
     name: 変更されたコンポーネントを依存順に並べる
     runs-on: ubuntu-latest
     outputs:
@@ -25,12 +27,17 @@ jobs:
       - name: デプロイ計画を作成
         id: plan
         env:
+          EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
           AFTER_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
-            > "$RUNNER_TEMP/fixdepoy-components.txt"
+          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
+            printf '%s\n' S3TEST > "$RUNNER_TEMP/fixdepoy-components.txt"
+          else
+            python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
+              > "$RUNNER_TEMP/fixdepoy-components.txt"
+          fi
           {
             printf 'components<<FIXDEPOY_COMPONENTS_END\n'
             cat "$RUNNER_TEMP/fixdepoy-components.txt"
@@ -40,7 +47,7 @@ jobs:
           cat "$RUNNER_TEMP/fixdepoy-components.txt"
 
   deploy:
-    name: CloudFormation dry-run
+    name: CloudFormation の検証・試験適用
     needs: plan
     if: needs.plan.outputs.components != ''
     runs-on: ubuntu-latest
@@ -62,4 +69,10 @@ jobs:
       - name: 依存順にスタックとテンプレートを確認
         env:
           COMPONENTS: ${{ needs.plan.outputs.components }}
-        run: bash .github/scriptFIX/dry-run-fixdepoy.sh
+          APPLY_OPTION: ${{ github.event_name == 'workflow_dispatch' && '--apply-s3test' || '' }}
+        run: >-
+          python3 .github/scriptFIX/Common-FIX-deploy.py
+          --manifest depend.txt --trigger-root .github/workflows/cfnFIX
+          --template-root .github/workflows/cfm --stack-prefix eiei-mun-
+          --parameters-dir .github/deployFIX/parameters/dev
+          ${APPLY_OPTION:+"$APPLY_OPTION"} <<< "$COMPONENTS"
