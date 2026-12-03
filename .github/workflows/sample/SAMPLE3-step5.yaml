@@ -1,31 +1,15 @@
-# 作業5までのサンプル。検証用リポジトリでは .github/workflows/Fixdepoy-deploy.yaml として置く。
-# 作業指示: doc/Fixdepoy作業指示.md の「作業5」。
-# 作業4の親はそのまま残し、別ファイルとしてこの子を追加する。
-# デフォルトブランチに置いて Actions 画面から手動で起動する。
-# 入力例: changed_file は .github/workflows/cfnFIX/EC2.yaml、request_id は manual-test-1。
-name: Fixdepoy deploy
-run-name: Fixdepoy deploy ${{ inputs.request_id }}
-
-on:
-  workflow_dispatch:
-    inputs:
-      changed_file:
-        description: cfnFIX の変更ファイル
-        required: true
-        type: string
-
-      request_id:
-        description: 親の実行ごとに一意のリクエスト ID
-        required: true
-        type: string
-
-permissions: {}
-
-jobs:
+# 作業5のサンプル。下の deploy ジョブを、作業4の Fixdepoy.yaml の jobs: 配下に追加する。
   deploy:
+    name: リリース対象のパスを表示
+    needs: plan
+    if: needs.plan.outputs.components != ''
     runs-on: ubuntu-latest
+    permissions: {}
     steps:
-      - name: 変更されたファイルパスを表示
+      - name: 依存順にパスを表示
         env:
-          CHANGED_FILE: ${{ inputs.changed_file }}
-        run: printf '%s\n' "$CHANGED_FILE"
+          COMPONENTS: ${{ needs.plan.outputs.components }}
+        run: |
+          while IFS= read -r component; do
+            echo ".github/workflows/cfnFIX/$component.yaml"
+          done <<< "$COMPONENTS"
