@@ -3,7 +3,7 @@ Fixdepoy のワークフローと必須ファイル
 ワークフロー
   .github/workflows/Fixdepoy.yaml
   main への push で cfnFIX 配下の変更を検知する。
-  plan の出力を同じワークフローの deploy が受け取り、対象パスを依存順に表示する。
+  plan の出力を同じワークフローの deploy が受け取り、対象パスを依存順に dry-run する。
   dependency.json だけの変更では起動しない。
 
 仕様
@@ -12,6 +12,10 @@ Fixdepoy のワークフローと必須ファイル
 必須ファイル
   .github/scriptFIX/plan-fixdepoy.py
     Git の差分と dependency.json から、変更された対象だけを依存順に並べる。
+  .github/scriptFIX/dry-run-fixdepoy.sh
+    スタック状態から CREATE / UPDATE を判定し、既存の CFN テンプレートを検証する。
+  depend.txt と .github/scripts/cloudformation-plan.py
+    対象コンポーネントのスタック名と CFN テンプレートを取得する。
   .github/workflows/cfnFIX/dependency.json
     コンポーネント名と depends_on を定義する。EC2 の依存先は VPC。
   .github/workflows/cfnFIX/VPC.yaml
