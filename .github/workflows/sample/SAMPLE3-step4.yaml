@@ -2,7 +2,7 @@
 # 作業指示: doc/Fixdepoy作業指示.md の「作業4」。
 # 作業3の親を同じファイル名で更新する。作業2の cfnFIX は続けて使う。
 # .github/scriptFIX/plan-fixdepoy.py と cfnFIX/dependency.json を先に用意する。
-# 計画をログとジョブ出力に書くところまで。子ワークフローの接続は作業6で行う。
+# 計画をログとジョブ出力に書くところまで。同じワークフローへの deploy ジョブの追加は作業5で行う。
 name: Fixdepoy
 
 on:

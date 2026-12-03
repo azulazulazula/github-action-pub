@@ -1,13 +1,13 @@
 Fixdepoy のワークフローと必須ファイル
 
-親ワークフロー
+ワークフロー
   .github/workflows/Fixdepoy.yaml
-  main への push で cfnFIX 配下の変更を検知し、依存順に子を起動する。
+  main への push で cfnFIX 配下の変更を検知する。
+  plan の出力を同じワークフローの deploy が受け取り、対象パスを依存順に表示する。
   dependency.json だけの変更では起動しない。
 
-子ワークフロー
-  .github/workflows/Fixdepoy-deploy.yaml
-  変更ファイルのパスをログに表示する。
+仕様
+  docFIX/仕様.md
 
 必須ファイル
   .github/scriptFIX/plan-fixdepoy.py
@@ -21,7 +21,7 @@ Fixdepoy のワークフローと必須ファイル
 
 参考情報　CloudFormation のチェンジセットを作る
 
-  Fixdepoy の子を CloudFormation 版にするときは、対象コンポーネントを既存のテンプレートと
+  Fixdepoy の deploy ジョブを CloudFormation 版にするときは、対象コンポーネントを既存のテンプレートと
   スタック名に対応付け、AWS CLI でチェンジセットを作る。CFN の YAML は file:// で直接渡せる。
   計画スクリプトは引き続き Git の差分と dependency.json を読む。
 
