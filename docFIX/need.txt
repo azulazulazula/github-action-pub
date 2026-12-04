@@ -3,9 +3,9 @@ Fixdepoy のワークフローと必須ファイル
 ワークフロー
   .github/workflows/Fixdepoy.yaml
   main への push で cfnFIX 配下の変更を検知する。
-  plan の出力を同じワークフローの deploy が受け取り、対象パスを依存順に dry-run する。
+  plan の出力を同じワークフローの deploy が受け取り、対象テンプレートを依存順に AWS で検証する。
   dependency.json だけの変更では起動しない。
-  main で手動起動した場合は、検証用の S3TEST だけを確認する。
+  main で手動起動した場合は VPC だけを確認する。
 
 仕様
   docFIX/仕様.md
@@ -13,19 +13,10 @@ Fixdepoy のワークフローと必須ファイル
 必須ファイル
   .github/scriptFIX/plan-fixdepoy.py
     Git の差分と dependency.json から、変更された対象だけを依存順に並べる。
-  .github/scriptFIX/Common-FIX-deploy.py
-    スタック状態から CREATE / UPDATE を判定し、テンプレートを検証する。
-    depend.txt の [stacks] を直接読み、他の計画スクリプトは起動しない。
-  .github/deployFIX/parameters/dev/<コンポーネント>.json
-    dev の入力値を設定する。S3TEST.json は入力なしの例。
-  depend.txt
-    コンポーネントとスタック・CFN テンプレートの対応を定義する。
   .github/workflows/cfnFIX/dependency.json
-    コンポーネント名と depends_on を定義する。EC2 の依存先は VPC。
-  .github/workflows/cfnFIX/VPC.yaml
-  .github/workflows/cfnFIX/S3.yaml
-  .github/workflows/cfnFIX/EC2.yaml
-    コンポーネントごとのトリガーファイル。コンポーネント名をファイル名に使う。
+    コンポーネント名と depends_on を定義する。
+  .github/workflows/cfnFIX/<コンポーネント>.yaml
+    変更検知の対象で、deploy が直接読む CFN テンプレート。現在の VPC 確認には VPC.yaml を使う。
 
 参考情報　CloudFormation のチェンジセットを作る
 

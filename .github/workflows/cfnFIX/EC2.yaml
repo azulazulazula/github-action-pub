@@ -1,1 +1,48 @@
-# Fixdepoy: verify dependency order for EC2.
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Prototype EC2 instance in the dedicated prototype VPC
+# VPC and subnet IDs come from stack eiei-mun-vpc-20261204154327 in ap-south-1.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
+Resources:
+  InstanceSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Prototype instance security group with no inbound rules
+      VpcId: vpc-064e752b27fca128b
+      Tags:
+        - Key: Name
+          Value: eiei-mun-ec2-prototype
+
+  Instance:
+    Type: AWS::EC2::Instance
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: propagate the instance Name tag to its EBS root volume for identification
+        must:
+          - Keep root-volume tags consistent with the instance Tags property
+    Properties:
+      ImageId: ami-0cf52798222067c10
+      InstanceType: t4g.micro
+      KeyName: eiei-mun
+      NetworkInterfaces:
+        - DeviceIndex: "0"
+          SubnetId: subnet-0c4b5a722c31cdb96
+          GroupSet:
+            - !Ref InstanceSecurityGroup
+          AssociatePublicIpAddress: true
+          DeleteOnTermination: true
+      MetadataOptions:
+        HttpTokens: required
+      PropagateTagsToVolumeOnCreation: true
+      Tags:
+        - Key: Name
+          Value: eiei-mun-ec2-prototype
+
+Outputs:
+  InstanceId:
+    Value: !Ref Instance
+  PublicIp:
+    Value: !GetAtt Instance.PublicIp
