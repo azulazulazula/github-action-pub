@@ -1,12 +1,19 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: Internal single-subnet Network Load Balancer for Fixdepoy ECS blue/green.
 
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
 Resources:
   LoadBalancerSecurityGroup:
     Type: AWS::EC2::SecurityGroup
     Properties:
       GroupDescription: Allow production and test traffic from the prototype VPC
       VpcId: vpc-064e752b27fca128b
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
       SecurityGroupIngress:
         - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 10.0.0.0/16 }
         - { IpProtocol: tcp, FromPort: 8080, ToPort: 8080, CidrIp: 10.0.0.0/16 }
@@ -16,6 +23,8 @@ Resources:
   LoadBalancer:
     Type: AWS::ElasticLoadBalancingV2::LoadBalancer
     Properties:
+      # Keep physical names scoped to this stack for the deployment IAM policy.
+      Name: !Ref AWS::StackName
       Type: network
       Scheme: internal
       Subnets: [subnet-0c4b5a722c31cdb96]
@@ -24,6 +33,7 @@ Resources:
   BlueTargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
     Properties:
+      Name: !Sub '${AWS::StackName}-b'
       VpcId: vpc-064e752b27fca128b
       TargetType: ip
       Protocol: TCP
@@ -34,6 +44,7 @@ Resources:
   GreenTargetGroup:
     Type: AWS::ElasticLoadBalancingV2::TargetGroup
     Properties:
+      Name: !Sub '${AWS::StackName}-g'
       VpcId: vpc-064e752b27fca128b
       TargetType: ip
       Protocol: TCP
