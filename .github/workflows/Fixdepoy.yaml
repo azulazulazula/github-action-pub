@@ -33,7 +33,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
-            printf '%s\n' S3TEST > "$RUNNER_TEMP/fixdepoy-components.txt"
+            printf '%s\n' VPC > "$RUNNER_TEMP/fixdepoy-components.txt"
           else
             python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
               > "$RUNNER_TEMP/fixdepoy-components.txt"
@@ -47,34 +47,25 @@ jobs:
           cat "$RUNNER_TEMP/fixdepoy-components.txt"
 
   deploy:
-    name: CloudFormation の検証
+    name: 対象パスとスタック名候補を表示
     needs: plan
     if: needs.plan.outputs.components != ''
     runs-on: ubuntu-latest
-    environment: dev
-    permissions:
-      contents: read
-      id-token: write
+    permissions: {}
     steps:
-      - uses: actions/checkout@v7.0.1
-        with:
-          persist-credentials: false
-
-      - uses: aws-actions/configure-aws-credentials@v6.3.0
-        with:
-          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
-          aws-region: ap-south-1
-          allowed-account-ids: "798452926315"
-
-      - name: 依存順にスタックとテンプレートを確認
+      - name: 依存順に対象を表示
         env:
           COMPONENTS: ${{ needs.plan.outputs.components }}
-        run: >-
-          python3 .github/scriptFIX/Common-FIX-deploy.py
-          --manifest depend.txt --trigger-root .github/workflows/cfnFIX
-          --template-root .github/workflows/cfm --stack-prefix eiei-mun-
-          --parameters-dir .github/deployFIX/parameters/dev
-          <<< "$COMPONENTS"
+        run: |
+          set -euo pipefail
+          timestamp=$(date -u +%Y%m%d%H%M%S)
+          while IFS= read -r component; do
+            template=".github/workflows/cfnFIX/$component.yaml"
+            stack_name="eiei-mun-${component,,}-$timestamp"
+            printf '新規スタック候補: %s (%s)\n' "$stack_name" "$template"
+            # スタックの作成とチェンジセットの実行は無効。
+            # aws cloudformation deploy --stack-name "$stack_name" --template-file "$template"
+          done <<< "$COMPONENTS"
 
   scipt-deploy:
     needs: deploy
