@@ -8,6 +8,7 @@
         "cloudformation:CreateChangeSet",
         "cloudformation:DescribeChangeSet",
         "cloudformation:ExecuteChangeSet",
+        "cloudformation:DeleteStack",
         "cloudformation:DescribeStacks",
         "cloudformation:DescribeStackEvents"
       ],
@@ -17,13 +18,16 @@
       ]
     },
     {
+      "Sid": "CreateSecurityGroupsInDeploymentVpc",
+      "Effect": "Allow",
+      "Action": "ec2:CreateSecurityGroup",
+      "Resource": "arn:aws:ec2:ap-south-1:798452926315:vpc/vpc-064e752b27fca128b"
+    },
+    {
       "Sid": "CreateTaggedSecurityGroups",
       "Effect": "Allow",
       "Action": "ec2:CreateSecurityGroup",
-      "Resource": [
-        "arn:aws:ec2:ap-south-1:798452926315:vpc/vpc-064e752b27fca128b",
-        "arn:aws:ec2:ap-south-1:798452926315:security-group/*"
-      ],
+      "Resource": "arn:aws:ec2:ap-south-1:798452926315:security-group/*",
       "Condition": {
         "StringLike": {
           "aws:RequestTag/Name": [
@@ -107,16 +111,40 @@
       "Resource": "arn:aws:ecs:ap-south-1:798452926315:task-definition/eiei-mun-ecs-??????????????:*"
     },
     {
+      "Sid": "DeregisterTaskDefinitionsThroughCloudFormation",
+      "Effect": "Allow",
+      "Action": "ecs:DeregisterTaskDefinition",
+      "Resource": "*",
+      "Condition": {
+        "ForAnyValue:StringEquals": {
+          "aws:CalledVia": "cloudformation.amazonaws.com"
+        },
+        "StringEquals": {
+          "aws:RequestedRegion": "ap-south-1"
+        }
+      }
+    },
+    {
       "Sid": "ManageEcsService",
       "Effect": "Allow",
       "Action": [
         "ecs:CreateService",
         "ecs:DescribeServices",
+        "ecs:ListServiceDeployments",
         "ecs:UpdateService",
         "ecs:DeleteService",
         "ecs:TagResource"
       ],
       "Resource": "arn:aws:ecs:ap-south-1:798452926315:service/eiei-mun-ecs-??????????????/eiei-mun-ecs-??????????????"
+    },
+    {
+      "Sid": "ReadEcsDeploymentStatus",
+      "Effect": "Allow",
+      "Action": "ecs:DescribeServiceDeployments",
+      "Resource": [
+        "arn:aws:ecs:ap-south-1:798452926315:service/eiei-mun-ecs-??????????????/eiei-mun-ecs-??????????????",
+        "arn:aws:ecs:ap-south-1:798452926315:service-deployment/eiei-mun-ecs-??????????????/eiei-mun-ecs-??????????????/*"
+      ]
     },
     {
       "Sid": "ManageNamedInfrastructureRole",
