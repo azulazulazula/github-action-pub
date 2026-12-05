@@ -1,0 +1,17 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Private Amazon ECR repository for Fixdepoy.
+
+Resources:
+  ImageRepository:
+    Type: AWS::ECR::Repository
+    Properties:
+      EmptyOnDelete: false
+      EncryptionConfiguration:
+        EncryptionType: AES256
+      ImageTagMutability: IMMUTABLE
+
+Outputs:
+  RepositoryName:
+    Value: !Ref ImageRepository
+  RepositoryUri:
+    Value: !GetAtt ImageRepository.RepositoryUri

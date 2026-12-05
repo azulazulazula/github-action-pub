@@ -1,5 +1,6 @@
 {
   "components": {
+    "ECR": { "depends_on": [] },
     "VPC": { "depends_on": ["S3"] },
     "S3": { "depends_on": [] },
     "S3TEST": { "depends_on": [] },
