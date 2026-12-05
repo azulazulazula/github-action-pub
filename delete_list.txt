@@ -1,9 +1,13 @@
-# 手動削除の対象は ap-south-1 の以下のスタック。依存するスタックを先に記載する。
-# eiei-mun- で始まるスタックを新設する PR では、除外の指定がない限りこの一覧に追記する。
+# 手動・スケジュール削除の対象は ap-south-1 の以下のスタック。依存するスタックを先に記載する。
+# {timestamp} は Fixdepoy が付ける 14 桁の UTC 日時。VPC と NLB は登録しない。
 eiei-mun-ecs-application
 eiei-mun-ecs-infrastructure
 eiei-mun-ecs-codebuild
 eiei-mun-ec2-prototype
-eiei-mun-vpc-prototype
 eiei-mun-lambda-prototype
 eiei-mun-s3-prototype
+eiei-mun-ecs-{timestamp}
+eiei-mun-ec2-{timestamp}
+eiei-mun-ecr-{timestamp}
+eiei-mun-s3test-{timestamp}
+eiei-mun-s3-{timestamp}

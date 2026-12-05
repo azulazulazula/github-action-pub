@@ -28,12 +28,10 @@ def live_stacks(region):
     )
 
 
-def make_plan(path):
-    regions = sorted(aws(os.environ["AWS_REGION"], "ec2", "describe-regions", "--query", "Regions[].RegionName"))
-    plan = {
-        region: sorted(stacks, key=lambda stack: stack["CreationTime"], reverse=True)
-        for region in regions if (stacks := live_stacks(region))
-    }
+def make_plan(path, list_path):
+    region = os.environ["AWS_REGION"]
+    targets = listed_stacks(region, list_path)
+    plan = {region: targets} if targets else {}
     path.write_text(json.dumps(plan), encoding="utf-8")
     with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
         print(f"has_stacks={str(bool(plan)).lower()}", file=output)
@@ -108,20 +106,27 @@ def apply_plan(path):
     return 0
 
 
-def delete_listed_stacks(path):
-    region = os.environ["AWS_REGION"]
+def listed_stacks(region, path):
     names = [line.partition("#")[0].strip() for line in path.read_text(encoding="utf-8-sig").splitlines()]
     names = [name for name in names if name]
-    if len(set(names)) != len(names) or any(not re.fullmatch(r"eiei-mun-[a-zA-Z0-9-]+", name) for name in names):
+    if len(set(names)) != len(names) or any(
+        not re.fullmatch(r"eiei-mun-[a-zA-Z0-9-]+(?:-\{timestamp\})?", name) for name in names
+    ):
         raise RuntimeError("delete_list.txt contains an invalid or duplicate stack name.")
 
-    inventory = {stack["StackName"]: stack for stack in live_stacks(region)}
-    targets = []
+    inventory = sorted(live_stacks(region), key=lambda stack: stack["CreationTime"], reverse=True)
+    targets = {}
     for name in names:
-        if name in inventory:
-            targets.append(inventory[name])
-        else:
-            print(f"{region}: {name} is already absent.")
+        pattern = re.escape(name).replace(r"\{timestamp\}", r"[0-9]{14}")
+        for stack in inventory:
+            if re.fullmatch(pattern, stack["StackName"]):
+                targets.setdefault(stack["StackId"], stack)
+    return list(targets.values())
+
+
+def delete_listed_stacks(path):
+    region = os.environ["AWS_REGION"]
+    targets = listed_stacks(region, path)
     with TemporaryDirectory() as directory:
         snapshot = Path(directory, "cleanup-plan.json")
         snapshot.write_text(json.dumps({region: targets}), encoding="utf-8")
@@ -134,7 +139,7 @@ def main():
     parser.add_argument("file", type=Path)
     args = parser.parse_args()
     if args.phase == "plan":
-        make_plan(args.file)
+        make_plan(args.file, Path("delete_list.txt"))
         return 0
     if args.phase == "manual":
         return delete_listed_stacks(args.file)
