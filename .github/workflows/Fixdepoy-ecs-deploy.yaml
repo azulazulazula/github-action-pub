@@ -2,6 +2,11 @@ name: Fixdepoy ECS deployment
 
 on:
   workflow_dispatch:
+    inputs:
+      test_listener:
+        description: '初回作成で ECS にテストリスナーを指定する'
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -29,6 +34,8 @@ jobs:
           allowed-account-ids: "798452926315"
       - name: NLB と ECS を作成して稼働を確認
         timeout-minutes: 38
+        env:
+          TEST_LISTENER: ${{ inputs.test_listener }}
         run: bash .github/scriptFIX/deploy-fixdepoy-ecs.sh
       - name: 今回の ECS と NLB を削除
         if: always()

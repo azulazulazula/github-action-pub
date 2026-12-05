@@ -33,7 +33,7 @@ mkdir "$state_dir"
 STACK_TIMESTAMP=$(date -u +%Y%m%d%H%M%S)
 
 create_stack() {
-  local component=$1 stack=$2 status change_set_name response change_set_id stack_id
+  local component=$1 stack=$2 template=$3 status change_set_name response change_set_id stack_id
   local capabilities=()
   if [[ "$component" == ECS ]]; then
     capabilities=(--capabilities CAPABILITY_NAMED_IAM)
@@ -50,8 +50,8 @@ create_stack() {
   change_set_name="cs-${STACK_TIMESTAMP:0:8}-$(openssl rand -hex 4)"
   response=$(cf create-change-set --stack-name "$stack" --change-set-type CREATE \
     --change-set-name "$change_set_name" "${capabilities[@]}" \
-    --template-body "file://.github/workflows/cfnFIX/$component.yaml" \
-    --query '[Id,StackId]' --output text)
+    --template-body "file://$template" \
+    --query '[Id,StackId]' --output text) || return 1
   read -r change_set_id stack_id <<< "$response"
   printf '%s\n' "$stack_id" > "$state_dir/$component"
   printf 'Change set: %s\n' "$change_set_id"
@@ -60,10 +60,10 @@ create_stack() {
       --query '{Status:Status,Reason:StatusReason}' || true
     return 1
   fi
-  cf execute-change-set --change-set-name "$change_set_id"
+  cf execute-change-set --change-set-name "$change_set_id" || return 1
   if ! timeout 1500 aws cloudformation wait stack-create-complete --stack-name "$stack_id"; then
     cf describe-stack-events --stack-name "$stack" --no-paginate \
-      --query "StackEvents[?ResourceStatus=='CREATE_FAILED'].[LogicalResourceId,ResourceStatusReason]" || true
+      --query "StackEvents[?ResourceStatus=='CREATE_FAILED'].[Timestamp,LogicalResourceId,ResourceStatusReason]" || true
     return 1
   fi
 }
@@ -72,14 +72,45 @@ stack_output() {
   cf describe-stacks --stack-name "$1" --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue | [0]" --output text
 }
 
+log_ecs_deployment() {
+  local stack=$1 deployment
+  aws ecs describe-services --cluster "$stack" --services "$stack" \
+    --query 'services[0].{LoadBalancers:loadBalancers,Events:events[:10].[createdAt,message]}' || true
+  if deployment=$(aws ecs list-service-deployments --cluster "$stack" --service "$stack" \
+    --query 'serviceDeployments[0].serviceDeploymentArn' --output text) &&
+    [[ -n "$deployment" && "$deployment" != None ]]; then
+    aws ecs describe-service-deployments --service-deployment-arns "$deployment" \
+      --query 'serviceDeployments[0].{Arn:serviceDeploymentArn,Started:startedAt,Finished:finishedAt,Stage:lifecycleStage,Status:status,Reason:statusReason}' || true
+  fi
+}
+
 nlb_stack="eiei-mun-nlb-$STACK_TIMESTAMP"
 ecs_stack="eiei-mun-ecs-$STACK_TIMESTAMP"
-create_stack NLB "$nlb_stack"
-create_stack ECS "$ecs_stack"
+ecs_template=.github/workflows/cfnFIX/ECS.yaml
+if [[ ${TEST_LISTENER:-false} == true ]]; then
+  if [[ $(grep -c '^[[:space:]]*ProductionListenerRule:' "$ecs_template") != 1 ]] ||
+     grep -q '^[[:space:]]*TestListenerRule:' "$ecs_template"; then
+    printf 'Unexpected ECS listener configuration; stopping comparison.\n' >&2
+    exit 1
+  fi
+  sed '/^[[:space:]]*ProductionListenerRule:/a\            TestListenerRule: !ImportValue fixdepoy-nlb-test-listener-arn' \
+    "$ecs_template" > "$state_dir/ECS-with-test-listener.yaml"
+  ecs_template="$state_dir/ECS-with-test-listener.yaml"
+fi
+printf 'ECS TestListenerRule enabled: %s\n' "${TEST_LISTENER:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
+create_stack NLB "$nlb_stack" .github/workflows/cfnFIX/NLB.yaml
+listener=$(stack_output "$nlb_stack" ProductionListenerArn)
+test_listener=$(stack_output "$nlb_stack" TestListenerArn)
+printf 'Production listener: %s\nTest listener: %s\n' "$listener" "$test_listener"
+ecs_result=0
+create_stack ECS "$ecs_stack" "$ecs_template" || ecs_result=$?
+log_ecs_deployment "$ecs_stack"
+if (( ecs_result != 0 )); then
+  exit "$ecs_result"
+fi
 
 cluster=$(stack_output "$ecs_stack" ClusterName)
 service=$(stack_output "$ecs_stack" ServiceName)
-listener=$(stack_output "$nlb_stack" ProductionListenerArn)
 dns=$(stack_output "$nlb_stack" DnsName)
 
 service_status=$(
