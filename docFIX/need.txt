@@ -55,3 +55,12 @@ Fixdepoy のワークフローと必須ファイル
     https://docs.aws.amazon.com/cli/latest/reference/cloudformation/create-change-set.html
     https://docs.aws.amazon.com/cli/latest/reference/cloudformation/wait/change-set-create-complete.html
     https://docs.aws.amazon.com/cli/latest/reference/cloudformation/describe-change-set.html
+
+Fixdepoy の実行結果と Slack 通知
+  .github/workflows/Fixdepoy-result.yaml
+  .github/scriptFIX/evaluate-fixdepoy.mjs
+    main の Fixdepoy が完了すると、評価結果を GitHub Actions のサマリーに記録する。
+    Slack の #from-github（C0CEU1C1BCJ）を選んで Incoming Webhook を発行し、
+    GitHub リポジトリの Actions Secret FIXDEPOY_FROM_GITHUB_WEBHOOK_URL に登録する。
+    通知本文は実行 URL と固定の AI 作業依頼文。Secret 未設定時は通知をスキップする。
+    Slack 投稿から AI を起動する連携は別途設定する。
