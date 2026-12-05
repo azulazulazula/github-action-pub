@@ -1,0 +1,26 @@
+name: Fixdepoy result
+
+on:
+  workflow_run:
+    workflows: [Fixdepoy]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  evaluate:
+    if: github.event.workflow_run.head_repository.full_name == github.repository
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Fixdepoy の結果を評価
+        run: node .github/scriptFIX/evaluate-fixdepoy.mjs
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          FIXDEPOY_SLACK_WEBHOOK_URL: ${{ secrets.FIXDEPOY_FROM_GITHUB_WEBHOOK_URL }}
