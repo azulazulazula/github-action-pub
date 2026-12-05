@@ -47,7 +47,7 @@ jobs:
           cat "$RUNNER_TEMP/fixdepoy-components.txt"
 
   deploy:
-    name: 対象を表示して ECR を作成
+    name: 対象コンポーネントのチェンジセットを作成
     needs: plan
     if: needs.plan.outputs.components != ''
     runs-on: ubuntu-latest
@@ -56,24 +56,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - name: 依存順に対象を表示
-        id: targets
-        env:
-          COMPONENTS: ${{ needs.plan.outputs.components }}
-        run: |
-          set -euo pipefail
-          timestamp=$(date -u +%Y%m%d%H%M%S)
-          while IFS= read -r component; do
-            template=".github/workflows/cfnFIX/$component.yaml"
-            stack_name="eiei-mun-${component,,}-$timestamp"
-            printf '新規スタック候補: %s (%s)\n' "$stack_name" "$template"
-            if [[ "$component" == ECR ]]; then
-              printf 'ecr_stack_name=%s\n' "$stack_name" >> "$GITHUB_OUTPUT"
-            fi
-          done <<< "$COMPONENTS"
-
-      - if: steps.targets.outputs.ecr_stack_name != ''
-        uses: actions/checkout@v7.0.1
+      - uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
 
@@ -87,22 +70,39 @@ jobs:
       - name: AWS 接続を確認
         run: aws sts get-caller-identity --query Account --output text --no-cli-pager
 
-      - name: ECR スタックを作成して完了を待つ
-        if: steps.targets.outputs.ecr_stack_name != ''
+      - name: 依存順にチェンジセットを作成
+        timeout-minutes: 30
         env:
-          STACK_NAME: ${{ steps.targets.outputs.ecr_stack_name }}
+          COMPONENTS: ${{ needs.plan.outputs.components }}
         run: |
           set -euo pipefail
-          stack_id=$(aws cloudformation create-stack \
-            --stack-name "$STACK_NAME" \
-            --template-body file://.github/workflows/cfnFIX/ECR.yaml \
-            --client-request-token "fixdepoy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT" \
-            --query StackId --output text --no-cli-pager)
-          printf '作成開始: %s\n' "$stack_id"
-          aws cloudformation wait stack-create-complete --stack-name "$stack_id" --no-cli-pager
-          aws cloudformation describe-stacks --stack-name "$stack_id" \
-            --query "Stacks[0].Outputs[?OutputKey=='RepositoryUri'].OutputValue | [0]" \
-            --output text --no-cli-pager
+          timestamp=$(date -u +%Y%m%d%H%M%S)
+          result=0
+          while IFS= read -r component; do
+            template=".github/workflows/cfnFIX/$component.yaml"
+            stack_name="eiei-mun-${component,,}-$timestamp"
+            change_set_name="cs-${timestamp:0:8}-$(openssl rand -hex 4)"
+            printf 'スタック: %s / チェンジセット: %s (%s)\n' "$stack_name" "$change_set_name" "$template"
+            if ! change_set_id=$(aws cloudformation create-change-set \
+              --stack-name "$stack_name" \
+              --change-set-name "$change_set_name" \
+              --change-set-type CREATE \
+              --template-body "file://$template" \
+              --capabilities CAPABILITY_NAMED_IAM \
+              --client-token "fixdepoy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$component" \
+              --query Id --output text --no-cli-pager); then
+              result=1
+              continue
+            fi
+            printf 'チェンジセット ARN: %s\n' "$change_set_id"
+            if ! timeout 240 aws cloudformation wait change-set-create-complete \
+              --change-set-name "$change_set_id" --no-cli-pager; then
+              result=1
+              aws cloudformation describe-change-set --change-set-name "$change_set_id" \
+                --query '{Status:Status,Reason:StatusReason}' --no-cli-pager || true
+            fi
+          done <<< "$COMPONENTS"
+          exit "$result"
 
   scipt-deploy:
     needs: deploy

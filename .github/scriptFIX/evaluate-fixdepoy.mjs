@@ -33,6 +33,10 @@ const { jobs } = await (await github(attempt + "/jobs?per_page=100")).json();
 const ecrStepName = "ECR スタックを作成して完了を待つ";
 const ecrJob = jobs.find((job) => job.steps?.some((step) => step.name === ecrStepName));
 const created = ecrJob?.steps.find((step) => step.name === ecrStepName)?.conclusion === "success";
+const changeSetReady = jobs.some((job) => job.steps?.some(
+  (step) => ["ECR のチェンジセットを作成", "依存順にチェンジセットを作成"].includes(step.name) &&
+    step.conclusion === "success",
+));
 const failed = !["success", "skipped", "neutral"].includes(run.conclusion);
 const failedStatuses = ["failure", "cancelled", "timed_out"];
 const failedJob = jobs.find((job) => failedStatuses.includes(job.conclusion));
@@ -42,7 +46,7 @@ const output = created ? await jobLogs(ecrJob) : "";
 const uri = output.match(/^\S+\s+(\d{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com\/eiei-mun-ecr-\d{14})\s*$/m)?.[1];
 const failureLogs = failed ? (created && failedJob?.id === ecrJob?.id ? output : await jobLogs(failedJob)) : "";
 const denied = failureLogs.match(/is not authorized to perform:\s+([a-z][a-z0-9-]*:[A-Za-z0-9]+)/i)?.[1];
-const verdict = failed ? "失敗・中断" : created ? "ECR 作成成功" : run.conclusion === "success" ? "表示のみ" : "未実行";
+const verdict = failed ? "失敗・中断" : changeSetReady ? "チェンジセット作成成功" : created ? "ECR 作成成功" : run.conclusion === "success" ? "表示のみ" : "未実行";
 const runUrl = "https://github.com/" + GITHUB_REPOSITORY + "/actions" + attempt;
 const details = [
   "GitHub Actions: " + run.conclusion,
