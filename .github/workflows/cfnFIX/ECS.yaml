@@ -1,0 +1,86 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Single-subnet Fargate service with native ECS blue/green for the Fixdepoy NLB.
+
+Resources:
+  Cluster:
+    Type: AWS::ECS::Cluster
+
+  LoadBalancerInfrastructureRole:
+    Type: AWS::IAM::Role
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal: { Service: ecs.amazonaws.com }
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub arn:${AWS::Partition}:iam::aws:policy/AmazonECSInfrastructureRolePolicyForLoadBalancers
+
+  TaskSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow HTTP and health checks from the Fixdepoy NLB only
+      VpcId: vpc-064e752b27fca128b
+      SecurityGroupIngress:
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          SourceSecurityGroupId: !ImportValue fixdepoy-nlb-security-group-id
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0 }
+
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      RequiresCompatibilities: [FARGATE]
+      NetworkMode: awsvpc
+      Cpu: "256"
+      Memory: "512"
+      ContainerDefinitions:
+        - Name: web
+          # 動作確認用。B/G の切替確認はイメージタグを変えてこのスタックを更新する。
+          Image: public.ecr.aws/docker/library/nginx:stable-alpine
+          Essential: true
+          PortMappings:
+            - ContainerPort: 80
+              Protocol: tcp
+
+  Service:
+    Type: AWS::ECS::Service
+    Properties:
+      Cluster: !Ref Cluster
+      LaunchType: FARGATE
+      DesiredCount: 1
+      TaskDefinition: !Ref TaskDefinition
+      HealthCheckGracePeriodSeconds: 30
+      DeploymentController: { Type: ECS }
+      DeploymentConfiguration:
+        Strategy: BLUE_GREEN
+        BakeTimeInMinutes: 5
+        MaximumPercent: 200
+        MinimumHealthyPercent: 100
+        DeploymentCircuitBreaker:
+          Enable: true
+          Rollback: true
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          # 既存のパブリックサブネットから公開イメージを取得する。
+          AssignPublicIp: ENABLED
+          Subnets: [subnet-0c4b5a722c31cdb96]
+          SecurityGroups: [!Ref TaskSecurityGroup]
+      LoadBalancers:
+        - ContainerName: web
+          ContainerPort: 80
+          TargetGroupArn: !ImportValue fixdepoy-nlb-blue-target-group-arn
+          AdvancedConfiguration:
+            AlternateTargetGroupArn: !ImportValue fixdepoy-nlb-green-target-group-arn
+            ProductionListenerRule: !ImportValue fixdepoy-nlb-production-listener-arn
+            TestListenerRule: !ImportValue fixdepoy-nlb-test-listener-arn
+            RoleArn: !GetAtt LoadBalancerInfrastructureRole.Arn
+
+Outputs:
+  ClusterName:
+    Value: !Ref Cluster
+  ServiceName:
+    Value: !GetAtt Service.Name
