@@ -1,13 +1,21 @@
 AWSTemplateFormatVersion: "2010-09-09"
 Description: Single-subnet Fargate service with native ECS blue/green for the Fixdepoy NLB.
 
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
 Resources:
   Cluster:
     Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Ref AWS::StackName
 
   LoadBalancerInfrastructureRole:
     Type: AWS::IAM::Role
     Properties:
+      # The deployment principal can pass only this named role to ECS.
+      RoleName: !Sub '${AWS::StackName}-nlb'
       AssumeRolePolicyDocument:
         Version: "2012-10-17"
         Statement:
@@ -22,6 +30,9 @@ Resources:
     Properties:
       GroupDescription: Allow HTTP and health checks from the Fixdepoy NLB only
       VpcId: vpc-064e752b27fca128b
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
       SecurityGroupIngress:
         - IpProtocol: tcp
           FromPort: 80
@@ -33,6 +44,7 @@ Resources:
   TaskDefinition:
     Type: AWS::ECS::TaskDefinition
     Properties:
+      Family: !Ref AWS::StackName
       RequiresCompatibilities: [FARGATE]
       NetworkMode: awsvpc
       Cpu: "256"
@@ -49,6 +61,7 @@ Resources:
   Service:
     Type: AWS::ECS::Service
     Properties:
+      ServiceName: !Ref AWS::StackName
       Cluster: !Ref Cluster
       LaunchType: FARGATE
       DesiredCount: 1

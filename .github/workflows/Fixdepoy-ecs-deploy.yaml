@@ -1,0 +1,38 @@
+name: Fixdepoy ECS deployment
+
+on:
+  workflow_dispatch:
+    inputs:
+      stack_timestamp:
+        description: UTC timestamp (YYYYMMDDhhmmss). Reuse it when retrying.
+        required: true
+        type: string
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: fixdepoy-ecs-deployment
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - name: AWS に OIDC で接続
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          aws-region: ap-south-1
+          allowed-account-ids: "798452926315"
+      - name: NLB と ECS を作成して稼働を確認
+        env:
+          STACK_TIMESTAMP: ${{ inputs.stack_timestamp }}
+        run: bash .github/scriptFIX/deploy-fixdepoy-ecs.sh
