@@ -17,13 +17,16 @@
       ]
     },
     {
+      "Sid": "CreateSecurityGroupsInDeploymentVpc",
+      "Effect": "Allow",
+      "Action": "ec2:CreateSecurityGroup",
+      "Resource": "arn:aws:ec2:ap-south-1:798452926315:vpc/vpc-064e752b27fca128b"
+    },
+    {
       "Sid": "CreateTaggedSecurityGroups",
       "Effect": "Allow",
       "Action": "ec2:CreateSecurityGroup",
-      "Resource": [
-        "arn:aws:ec2:ap-south-1:798452926315:vpc/vpc-064e752b27fca128b",
-        "arn:aws:ec2:ap-south-1:798452926315:security-group/*"
-      ],
+      "Resource": "arn:aws:ec2:ap-south-1:798452926315:security-group/*",
       "Condition": {
         "StringLike": {
           "aws:RequestTag/Name": [
