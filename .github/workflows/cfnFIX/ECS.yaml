@@ -89,7 +89,6 @@ Resources:
           AdvancedConfiguration:
             AlternateTargetGroupArn: !ImportValue fixdepoy-nlb-green-target-group-arn
             ProductionListenerRule: !ImportValue fixdepoy-nlb-production-listener-arn
-            TestListenerRule: !ImportValue fixdepoy-nlb-test-listener-arn
             RoleArn: !GetAtt LoadBalancerInfrastructureRole.Arn
 
 Outputs:
