@@ -3,7 +3,7 @@ Fixdepoy のワークフローと必須ファイル
 ワークフロー
   .github/workflows/Fixdepoy.yaml
   main への push で cfnFIX 配下の変更を検知する。
-  plan の出力を同じワークフローの deploy が受け取り、対象テンプレートを依存順に AWS で検証する。
+  plan の出力を同じワークフローの deploy が受け取り、対象のテンプレートパスと日時付きスタック名候補を依存順に表示する。
   dependency.json だけの変更では起動しない。
   main で手動起動した場合は VPC だけを確認する。
 
@@ -16,7 +16,7 @@ Fixdepoy のワークフローと必須ファイル
   .github/workflows/cfnFIX/dependency.json
     コンポーネント名と depends_on を定義する。
   .github/workflows/cfnFIX/<コンポーネント>.yaml
-    変更検知の対象で、deploy が直接読む CFN テンプレート。現在の VPC 確認には VPC.yaml を使う。
+    変更検知の対象となる CFN テンプレート。現在の手動確認では VPC.yaml のパスを表示する。
 
 参考情報　CloudFormation のチェンジセットを作る
 
