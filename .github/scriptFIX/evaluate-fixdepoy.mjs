@@ -62,6 +62,14 @@ await appendFile(GITHUB_STEP_SUMMARY, [
 ].join("\n"));
 
 if (FIXDEPOY_SLACK_WEBHOOK_URL) {
+  const statusLabels = {
+    success: "成功",
+    cancelled: "❌ キャンセル",
+    timed_out: "❌ タイムアウト",
+    skipped: "スキップ",
+    neutral: "中立",
+  };
+  const status = statusLabels[run.conclusion] ?? "❌ 失敗";
   const prompt = [
     "AI への作業依頼",
     "1. この GitHub Actions の実行結果を評価してください。",
@@ -73,7 +81,7 @@ if (FIXDEPOY_SLACK_WEBHOOK_URL) {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
-      text: runUrl + "\n\n" + prompt,
+      text: "Fixdepoy " + status + "\n" + runUrl + "\n\n" + prompt,
       unfurl_links: false,
       unfurl_media: false,
     }),

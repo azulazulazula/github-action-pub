@@ -62,5 +62,6 @@ Fixdepoy の実行結果と Slack 通知
     main の Fixdepoy が完了すると、評価結果を GitHub Actions のサマリーに記録する。
     Slack の #from-github（C0CEU1C1BCJ）を選んで Incoming Webhook を発行し、
     GitHub リポジトリの Actions Secret FIXDEPOY_FROM_GITHUB_WEBHOOK_URL に登録する。
-    通知本文は実行 URL と固定の AI 作業依頼文。Secret 未設定時は通知をスキップする。
+    通知本文は実行の成否、実行 URL、固定の AI 作業依頼文。失敗・中断には ❌ を表示する。
+    Secret 未設定時は通知をスキップする。
     Slack 投稿から AI を起動する連携は別途設定する。
