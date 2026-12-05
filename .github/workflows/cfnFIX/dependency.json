@@ -4,6 +4,8 @@
     "VPC": { "depends_on": ["S3"] },
     "S3": { "depends_on": [] },
     "S3TEST": { "depends_on": [] },
-    "EC2": { "depends_on": ["VPC"] }
+    "EC2": { "depends_on": ["VPC"] },
+    "NLB": { "depends_on": ["VPC"] },
+    "ECS": { "depends_on": ["NLB"] }
   }
 }

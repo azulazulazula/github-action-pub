@@ -1,0 +1,81 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Internal single-subnet Network Load Balancer for Fixdepoy ECS blue/green.
+
+Resources:
+  LoadBalancerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Allow production and test traffic from the prototype VPC
+      VpcId: vpc-064e752b27fca128b
+      SecurityGroupIngress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 10.0.0.0/16 }
+        - { IpProtocol: tcp, FromPort: 8080, ToPort: 8080, CidrIp: 10.0.0.0/16 }
+      SecurityGroupEgress:
+        - { IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: 10.0.0.0/16 }
+
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Type: network
+      Scheme: internal
+      Subnets: [subnet-0c4b5a722c31cdb96]
+      SecurityGroups: [!Ref LoadBalancerSecurityGroup]
+
+  BlueTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: vpc-064e752b27fca128b
+      TargetType: ip
+      Protocol: TCP
+      Port: 80
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /
+
+  GreenTargetGroup:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      VpcId: vpc-064e752b27fca128b
+      TargetType: ip
+      Protocol: TCP
+      Port: 80
+      HealthCheckProtocol: HTTP
+      HealthCheckPath: /
+
+  ProductionListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Protocol: TCP
+      Port: 80
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref BlueTargetGroup
+
+  TestListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Protocol: TCP
+      Port: 8080
+      DefaultActions:
+        - Type: forward
+          TargetGroupArn: !Ref GreenTargetGroup
+
+Outputs:
+  DnsName:
+    Value: !GetAtt LoadBalancer.DNSName
+  SecurityGroupId:
+    Value: !Ref LoadBalancerSecurityGroup
+    Export: { Name: fixdepoy-nlb-security-group-id }
+  BlueTargetGroupArn:
+    Value: !Ref BlueTargetGroup
+    Export: { Name: fixdepoy-nlb-blue-target-group-arn }
+  GreenTargetGroupArn:
+    Value: !Ref GreenTargetGroup
+    Export: { Name: fixdepoy-nlb-green-target-group-arn }
+  ProductionListenerArn:
+    Value: !Ref ProductionListener
+    Export: { Name: fixdepoy-nlb-production-listener-arn }
+  TestListenerArn:
+    Value: !Ref TestListener
+    Export: { Name: fixdepoy-nlb-test-listener-arn }
