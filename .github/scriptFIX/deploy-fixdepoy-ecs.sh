@@ -3,6 +3,10 @@ set -euo pipefail
 export AWS_PAGER=""
 
 state_dir="$RUNNER_TEMP/fixdepoy-ecs-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+stack_prefix=eiei-mun
+if [[ -n ${FIXCONTENA_BLUE_IMAGE:-} ]]; then
+  stack_prefix=eiei-mun-fc
+fi
 cf() {
   aws cloudformation "$@"
 }
@@ -12,7 +16,7 @@ if [[ ${1:-} == cleanup ]]; then
     file="$state_dir/$component"
     [[ -s "$file" ]] || continue
     stack_id=$(<"$file")
-    if [[ ! "$stack_id" =~ ^arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-${component,,}-[0-9]{14}/[a-zA-Z0-9-]+$ ]]; then
+    if [[ ! "$stack_id" =~ ^arn:aws:cloudformation:ap-south-1:798452926315:stack/$stack_prefix-${component,,}-[0-9]{14}/[a-zA-Z0-9-]+$ ]]; then
       printf 'Unexpected stack ID for %s; stopping cleanup.\n' "$component" >&2
       exit 1
     fi
@@ -84,8 +88,8 @@ log_ecs_deployment() {
   fi
 }
 
-nlb_stack="eiei-mun-nlb-$STACK_TIMESTAMP"
-ecs_stack="eiei-mun-ecs-$STACK_TIMESTAMP"
+nlb_stack="$stack_prefix-nlb-$STACK_TIMESTAMP"
+ecs_stack="$stack_prefix-ecs-$STACK_TIMESTAMP"
 ecs_template=.github/workflows/cfnFIX/ECS.yaml
 if [[ ${TEST_LISTENER:-false} == true ]]; then
   if [[ $(grep -c '^[[:space:]]*ProductionListenerRule:' "$ecs_template") != 1 ]] ||
@@ -96,6 +100,22 @@ if [[ ${TEST_LISTENER:-false} == true ]]; then
   sed '/^[[:space:]]*ProductionListenerRule:/a\            TestListenerRule: !ImportValue fixdepoy-nlb-test-listener-arn' \
     "$ecs_template" > "$state_dir/ECS-with-test-listener.yaml"
   ecs_template="$state_dir/ECS-with-test-listener.yaml"
+fi
+if [[ "$stack_prefix" == eiei-mun-fc ]]; then
+  image_pattern='^798452926315\.dkr\.ecr\.ap-south-1\.amazonaws\.com/eiei-mun-fixcontena@sha256:[a-f0-9]{64}$'
+  [[ "$FIXCONTENA_BLUE_IMAGE" =~ $image_pattern && "$FIXCONTENA_GREEN_IMAGE" =~ $image_pattern ]]
+  [[ $(grep -c '^[[:space:]]*Image:' "$ecs_template") == 1 ]]
+  [[ $(grep -c '^[[:space:]]*ContainerDefinitions:' "$ecs_template") == 1 ]]
+  for variant in blue green; do
+    image="$FIXCONTENA_BLUE_IMAGE"
+    if [[ "$variant" == green ]]; then image="$FIXCONTENA_GREEN_IMAGE"; fi
+    sed -e "s|^          Image:.*|          Image: $image|" \
+      -e '/^      ContainerDefinitions:/i\      ExecutionRoleArn: arn:aws:iam::798452926315:role/ecsTaskExecutionRole' \
+      "$ecs_template" > "$state_dir/ECS-$variant.yaml"
+    grep -Fq "Image: $image" "$state_dir/ECS-$variant.yaml"
+    grep -q '^      ExecutionRoleArn:' "$state_dir/ECS-$variant.yaml"
+  done
+  ecs_template="$state_dir/ECS-blue.yaml"
 fi
 printf 'ECS TestListenerRule enabled: %s\n' "${TEST_LISTENER:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
 create_stack NLB "$nlb_stack" .github/workflows/cfnFIX/NLB.yaml
@@ -113,27 +133,71 @@ cluster=$(stack_output "$ecs_stack" ClusterName)
 service=$(stack_output "$ecs_stack" ServiceName)
 dns=$(stack_output "$nlb_stack" DnsName)
 
-service_status=$(
-  aws ecs describe-services --cluster "$cluster" --services "$service" \
-    --query 'services[0].[status,desiredCount,runningCount,pendingCount,deploymentConfiguration.strategy]' --output text
-)
-read -r state desired running pending strategy <<< "$service_status"
-target_group=$(aws elbv2 describe-listeners --listener-arns "$listener" --output json |
-  jq -er '
-    .Listeners[0].DefaultActions[] | select(.Type == "forward") |
-    if .ForwardConfig then
-      [.ForwardConfig.TargetGroups[] | select((.Weight // 1) > 0) | .TargetGroupArn] |
-      if length == 1 then .[0] else error("expected one active target group") end
-    else .TargetGroupArn end')
-healthy=$(aws elbv2 describe-target-health --target-group-arn "$target_group" \
-  --query "length(TargetHealthDescriptions[?TargetHealth.State=='healthy'])" --output text)
+verify_service() {
+  local service_status state desired running pending strategy healthy
+  service_status=$(
+    aws ecs describe-services --cluster "$cluster" --services "$service" \
+      --query 'services[0].[status,desiredCount,runningCount,pendingCount,deploymentConfiguration.strategy]' --output text
+  )
+  read -r state desired running pending strategy <<< "$service_status"
+  target_group=$(aws elbv2 describe-listeners --listener-arns "$listener" --output json |
+    jq -er '
+      .Listeners[0].DefaultActions[] | select(.Type == "forward") |
+      if .ForwardConfig then
+        [.ForwardConfig.TargetGroups[] | select((.Weight // 1) > 0) | .TargetGroupArn] |
+        if length == 1 then .[0] else error("expected one active target group") end
+      else .TargetGroupArn end')
+  healthy=$(aws elbv2 describe-target-health --target-group-arn "$target_group" \
+    --query "length(TargetHealthDescriptions[?TargetHealth.State=='healthy'])" --output text)
 
-{
-  printf '## NLB / ECS 初回デプロイ\n\n'
-  printf -- '- NLB: `%s` (CREATE_COMPLETE)\n- ECS: `%s` (CREATE_COMPLETE)\n' "$nlb_stack" "$ecs_stack"
-  printf -- '- ECS: %s, %s/%s running, %s pending, strategy %s\n' "$state" "$running" "$desired" "$pending" "$strategy"
-  printf -- '- NLB production target group: %s healthy, `%s`\n' "$healthy" "$dns"
-} | tee -a "$GITHUB_STEP_SUMMARY"
+  {
+    printf '\n## NLB / ECS %s\n\n' "$1"
+    printf -- '- NLB: `%s`\n- ECS: `%s`\n' "$nlb_stack" "$ecs_stack"
+    printf -- '- ECS: %s, %s/%s running, %s pending, strategy %s\n' "$state" "$running" "$desired" "$pending" "$strategy"
+    printf -- '- NLB production target group: %s healthy, `%s`\n' "$healthy" "$dns"
+  } | tee -a "$GITHUB_STEP_SUMMARY"
 
-[[ "$state" == ACTIVE && "$strategy" == BLUE_GREEN && "$pending" == 0 &&
+  [[ "$state" == ACTIVE && "$strategy" == BLUE_GREEN && "$pending" == 0 &&
    "$desired" =~ ^[1-9][0-9]*$ && "$running" == "$desired" && "$healthy" == "$desired" ]]
+}
+
+verify_service '初回デプロイ'
+if [[ "$stack_prefix" != eiei-mun-fc ]]; then exit 0; fi
+
+blue_target_group=$target_group
+blue_deployment=$(aws ecs list-service-deployments --cluster "$cluster" --service "$service" \
+  --query 'serviceDeployments[0].serviceDeploymentArn' --output text)
+[[ "$blue_deployment" == arn:* ]]
+change_set=$(cf create-change-set --stack-name "$ecs_stack" --change-set-type UPDATE \
+  --change-set-name "cs-${STACK_TIMESTAMP:0:8}-$(openssl rand -hex 4)" --capabilities CAPABILITY_NAMED_IAM \
+  --template-body "file://$state_dir/ECS-green.yaml" --query Id --output text)
+if ! timeout 300 aws cloudformation wait change-set-create-complete --change-set-name "$change_set"; then
+  cf describe-change-set --change-set-name "$change_set" --query '{Status:Status,Reason:StatusReason}' || true
+  exit 1
+fi
+cf execute-change-set --change-set-name "$change_set"
+if ! timeout 1500 aws cloudformation wait stack-update-complete --stack-name "$ecs_stack"; then
+  log_ecs_deployment "$ecs_stack"
+  status=$(cf describe-stacks --stack-name "$ecs_stack" --query 'Stacks[0].StackStatus' --output text) || status=UNKNOWN
+  printf 'rollback=%s\n' "$status" >> "$GITHUB_OUTPUT"
+  cf describe-stack-events --stack-name "$ecs_stack" --no-paginate \
+    --query "StackEvents[?ResourceStatus=='UPDATE_FAILED'].[Timestamp,LogicalResourceId,ResourceStatusReason]" || true
+  exit 1
+fi
+green_deployment=$(aws ecs list-service-deployments --cluster "$cluster" --service "$service" \
+  --query 'serviceDeployments[0].serviceDeploymentArn' --output text)
+[[ "$green_deployment" == arn:* && "$green_deployment" != "$blue_deployment" ]]
+deployment_status=$(aws ecs describe-service-deployments --service-deployment-arns "$green_deployment" \
+  --query 'serviceDeployments[0].status' --output text)
+printf 'Green deployment: %s (%s)\n' "$green_deployment" "$deployment_status" | tee -a "$GITHUB_STEP_SUMMARY"
+[[ "$deployment_status" == SUCCESSFUL ]]
+verify_service 'Green 切り替え後'
+[[ "$target_group" != "$blue_target_group" ]]
+task_list=$(aws ecs list-tasks --cluster "$cluster" --service-name "$service" \
+  --desired-status RUNNING --query taskArns --output text)
+read -r -a tasks <<< "$task_list"
+[[ "${#tasks[@]}" -eq 1 && "${tasks[0]}" == arn:* ]]
+running_digest=$(aws ecs describe-tasks --cluster "$cluster" --tasks "${tasks[@]}" \
+  --query "tasks[0].containers[?name=='web'].imageDigest | [0]" --output text)
+[[ "$running_digest" == "${FIXCONTENA_GREEN_IMAGE##*@}" ]]
+printf 'Green image digest: %s\n' "$running_digest" | tee -a "$GITHUB_STEP_SUMMARY"
