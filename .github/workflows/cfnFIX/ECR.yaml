@@ -5,6 +5,7 @@ Resources:
   ImageRepository:
     Type: AWS::ECR::Repository
     Properties:
+      RepositoryName: !Ref AWS::StackName
       EmptyOnDelete: false
       EncryptionConfiguration:
         EncryptionType: AES256
