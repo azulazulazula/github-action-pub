@@ -15,3 +15,5 @@ Outputs:
     Value: !Ref ImageRepository
   RepositoryUri:
     Value: !GetAtt ImageRepository.RepositoryUri
+
+# Trigger the initial ECR stack creation through Fixdepoy.

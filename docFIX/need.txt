@@ -4,6 +4,7 @@ Fixdepoy のワークフローと必須ファイル
   .github/workflows/Fixdepoy.yaml
   main への push で cfnFIX 配下の変更を検知する。
   plan の出力を同じワークフローの deploy が受け取り、対象のテンプレートパスと日時付きスタック名候補を依存順に表示する。
+  ECR が対象に含まれる場合だけ、dev の ap-south-1 に新規スタックを作成する。
   dependency.json だけの変更では起動しない。
   main で手動起動した場合は VPC だけを確認する。
 
