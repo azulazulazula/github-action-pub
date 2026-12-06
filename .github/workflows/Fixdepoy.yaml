@@ -20,6 +20,7 @@ env:
   DEPLOY_AWS_ROLE: arn:aws:iam::798452926315:role/ra-men-role
   DEPLOY_AWS_REGION: ap-south-1
   DEPLOY_AWS_ACCOUNT: "798452926315"
+  CODE_BUCKET: 798452926315-ap-south-1-fixdepoy-lambda-code
 
 jobs:
   plan:
@@ -52,7 +53,7 @@ jobs:
 
   deploy:
     name: 対象コンポーネントのチェンジセットを適用
-    needs: [plan, src-deploy]
+    needs: plan
     if: needs.plan.outputs.components != ''
     runs-on: ubuntu-latest
     environment: dev
@@ -112,6 +113,13 @@ jobs:
                 exit 1
                 ;;
             esac
+            if [[ "$component" == Lambda && "$change_set_type" == CREATE ]]; then
+              if ! aws s3api head-object --bucket "$CODE_BUCKET" \
+                --key lambda/eiei-mun-lambda.zip --no-cli-pager > /dev/null; then
+                echo 'Lambda 初回作成用の ZIP を手動で S3 に配置してください。' >&2
+                exit 1
+              fi
+            fi
             printf 'スタック: %s / チェンジセット: %s (%s)\n' "$stack_name" "$change_set_name" "$change_set_type"
             response=$(cf create-change-set \
               --stack-name "$stack_name" \
@@ -150,15 +158,14 @@ jobs:
 
   src-deploy:
     name: アプリケーションソースを S3 に配布
-    needs: plan
+    needs: [plan, deploy]
+    if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
-    env:
-      CODE_BUCKET: 798452926315-ap-south-1-fixdepoy-lambda-code
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -169,7 +176,6 @@ jobs:
         env:
           BEFORE_SHA: ${{ github.event.before }}
           AFTER_SHA: ${{ github.sha }}
-          COMPONENTS: ${{ needs.plan.outputs.components }}
         run: |
           set -euo pipefail
           before="$BEFORE_SHA"
@@ -177,7 +183,7 @@ jobs:
             before=$(git hash-object -t tree --stdin </dev/null)
           fi
           lambda_changed=$(git diff --name-only --no-renames "$before" "$AFTER_SHA" -- Fixsrc/lambda/)
-          if [[ -n "$lambda_changed" ]] || grep -Fxq Lambda <<< "$COMPONENTS"; then
+          if [[ -n "$lambda_changed" ]]; then
             echo 'lambda=true' >> "$GITHUB_OUTPUT"
           fi
           git diff --name-only --diff-filter=AMT --no-renames -z "$before" "$AFTER_SHA" \
