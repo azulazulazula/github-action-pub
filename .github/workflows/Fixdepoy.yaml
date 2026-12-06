@@ -7,7 +7,11 @@ on:
       - '.github/workflows/cfnFIX/**'
       - '!.github/workflows/cfnFIX/dependency.json'
       - 'Fixsrc/lambda/**'
-      - 'Fixsrc/stepfunctions/**/*.json'
+      - 'Fixsrc/stepfunctions/*.json'
+
+concurrency:
+  group: fixdepoy-dev
+  queue: max
 
 permissions:
   contents: read
@@ -23,8 +27,6 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       components: ${{ steps.plan.outputs.components }}
-      lambda_changed: ${{ steps.plan.outputs.lambda_changed }}
-      stepfunctions_files: ${{ steps.plan.outputs.stepfunctions_files }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -38,23 +40,9 @@ jobs:
           AFTER_SHA: ${{ github.sha }}
         run: |
           set -euo pipefail
-          before="$BEFORE_SHA"
-          if [[ "$before" == 0000000000000000000000000000000000000000 ]]; then
-            before=$(git hash-object -t tree --stdin </dev/null)
-          fi
-          python3 .github/scriptFIX/plan-fixdepoy.py "$before" "$AFTER_SHA" \
+          python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
             > "$RUNNER_TEMP/fixdepoy-components.txt"
-          changed_sources=$(git diff --name-only --no-renames "$before" "$AFTER_SHA" -- Fixsrc/lambda/)
-          lambda_changed=false
-          if [[ -n "$changed_sources" ]]; then
-            lambda_changed=true
-          fi
-          stepfunctions_files=$(git diff --name-only --diff-filter=AMT --no-renames -z \
-            "$before" "$AFTER_SHA" -- ':(glob)Fixsrc/stepfunctions/**/*.json' \
-            | jq -Rsc 'split("\u0000") | map(select(length > 0)) | select(length > 0)')
           {
-            printf 'lambda_changed=%s\n' "$lambda_changed"
-            printf 'stepfunctions_files=%s\n' "$stepfunctions_files"
             printf 'components<<FIXDEPOY_COMPONENTS_END\n'
             cat "$RUNNER_TEMP/fixdepoy-components.txt"
             printf 'FIXDEPOY_COMPONENTS_END\n'
@@ -64,13 +52,10 @@ jobs:
 
   deploy:
     name: 対象コンポーネントのチェンジセットを適用
-    needs: plan
+    needs: [plan, src-deploy]
     if: needs.plan.outputs.components != ''
     runs-on: ubuntu-latest
     environment: dev
-    concurrency:
-      group: fixdepoy-cfn-dev
-      queue: max
     permissions:
       contents: read
       id-token: write
@@ -127,22 +112,6 @@ jobs:
                 exit 1
                 ;;
             esac
-            if [[ "$component" == Lambda && "$change_set_type" == CREATE ]]; then
-              lambda_bucket="$DEPLOY_AWS_ACCOUNT-$AWS_REGION-fixdepoy-lambda-code"
-              lambda_key="lambda/staging/$stack_name.zip"
-              archive="$RUNNER_TEMP/$stack_name.zip"
-              git cat-file -e HEAD:Fixsrc/lambda/index.py
-              git archive --format=zip --output "$archive" HEAD:Fixsrc/lambda
-              if ! upload=$(aws s3api put-object --bucket "$lambda_bucket" --key "$lambda_key" \
-                --body "$archive" --content-type application/zip --if-none-match '*' \
-                --no-cli-pager 2>&1); then
-                if [[ "$upload" != *"(PreconditionFailed)"* ]]; then
-                  printf '%s\n' "$upload" >&2
-                  exit 1
-                fi
-                printf '既存の初期 ZIP を使用します: s3://%s/%s\n' "$lambda_bucket" "$lambda_key"
-              fi
-            fi
             printf 'スタック: %s / チェンジセット: %s (%s)\n' "$stack_name" "$change_set_name" "$change_set_type"
             response=$(cf create-change-set \
               --stack-name "$stack_name" \
@@ -180,15 +149,11 @@ jobs:
           done <<< "$COMPONENTS"
 
   src-deploy:
-    name: アプリケーションソースを配布
+    name: アプリケーションソースを S3 に配布
     needs: plan
-    if: needs.plan.outputs.lambda_changed == 'true' || needs.plan.outputs.stepfunctions_files != ''
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 10
-    concurrency:
-      group: fixdepoy-source-dev
-      cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
@@ -197,52 +162,53 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
         with:
+          fetch-depth: 0
           persist-credentials: false
+      - name: 配布対象を確認
+        id: sources
+        env:
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          COMPONENTS: ${{ needs.plan.outputs.components }}
+        run: |
+          set -euo pipefail
+          before="$BEFORE_SHA"
+          if [[ "$before" == 0000000000000000000000000000000000000000 ]]; then
+            before=$(git hash-object -t tree --stdin </dev/null)
+          fi
+          lambda_changed=$(git diff --name-only --no-renames "$before" "$AFTER_SHA" -- Fixsrc/lambda/)
+          if [[ -n "$lambda_changed" ]] || grep -Fxq Lambda <<< "$COMPONENTS"; then
+            echo 'lambda=true' >> "$GITHUB_OUTPUT"
+          fi
+          git diff --name-only --diff-filter=AMT --no-renames -z "$before" "$AFTER_SHA" \
+            -- ':(glob)Fixsrc/stepfunctions/*.json' > "$RUNNER_TEMP/stepfunctions-files"
+          if [[ -s "$RUNNER_TEMP/stepfunctions-files" ]]; then
+            echo 'stepfunctions=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: aws-actions/configure-aws-credentials@v6.3.0
+        if: steps.sources.outputs.lambda == 'true' || steps.sources.outputs.stepfunctions == 'true'
         with:
           role-to-assume: ${{ env.DEPLOY_AWS_ROLE }}
           aws-region: ${{ env.DEPLOY_AWS_REGION }}
           allowed-account-ids: ${{ env.DEPLOY_AWS_ACCOUNT }}
-      - name: 既存 Lambda のコードを更新
-        if: needs.plan.outputs.lambda_changed == 'true'
-        env:
-          FUNCTION_NAME: eiei-mun-lambda-20261206034718
+      - name: Lambda ZIP を S3 に配布
+        if: steps.sources.outputs.lambda == 'true'
         run: |
           set -euo pipefail
-          filename="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.zip"
-          archive="$RUNNER_TEMP/$filename"
-          key="lambda/updates/$filename"
-          release_key="lambda/releases/updates/$filename"
+          archive="$RUNNER_TEMP/eiei-mun-lambda.zip"
           git cat-file -e HEAD:Fixsrc/lambda/index.py
           git archive --format=zip --output "$archive" HEAD:Fixsrc/lambda
-          version=$(aws s3api put-object --bucket "$CODE_BUCKET" --key "$key" --body "$archive" \
-            --content-type application/zip --if-none-match '*' --query VersionId --output text --no-cli-pager)
-          if [[ -z "$version" || "$version" == None || "$version" == null ]]; then
-            echo 'S3 バケットのバージョニングを有効にしてください' >&2
-            exit 1
-          fi
-          aws lambda update-function-code --function-name "$FUNCTION_NAME" \
-            --s3-bucket "$CODE_BUCKET" --s3-key "$key" --s3-object-version "$version" \
-            --query LastUpdateStatus --output text --no-cli-pager
-          aws lambda wait function-updated-v2 --function-name "$FUNCTION_NAME" --no-cli-pager
-          encoded_version=$(jq -rn --arg version "$version" '$version | @uri')
-          aws s3api copy-object --bucket "$CODE_BUCKET" --key "$release_key" \
-            --copy-source "$CODE_BUCKET/$key?versionId=$encoded_version" --no-cli-pager
-          printf 'Lambda %s を更新しました。リリース ZIP は s3://%s/%s です。\n' \
-            "$FUNCTION_NAME" "$CODE_BUCKET" "$release_key" >> "$GITHUB_STEP_SUMMARY"
-
+          aws s3 cp "$archive" "s3://$CODE_BUCKET/lambda/eiei-mun-lambda.zip" --only-show-errors
       - name: Step Functions の定義を S3 に配布
-        if: needs.plan.outputs.stepfunctions_files != ''
-        env:
-          DEFINITION_FILES: ${{ needs.plan.outputs.stepfunctions_files }}
+        if: steps.sources.outputs.stepfunctions == 'true'
         run: |
           set -euo pipefail
-          jq -j '.[] | ., "\u0000"' <<< "$DEFINITION_FILES" |
-            while IFS= read -r -d '' file; do
-              # A state machine definition must be a regular JSON file.
-              [[ -f "$file" && ! -L "$file" ]]
-              key="stepfunctions/$GITHUB_SHA/${file#Fixsrc/stepfunctions/}"
-              aws s3api put-object --bucket "$CODE_BUCKET" --key "$key" --body "$file" \
-                --content-type application/json --no-cli-pager > /dev/null
-              echo "ステートマシンへの反映（echo）: s3://$CODE_BUCKET/$key"
-            done
+          while IFS= read -r -d '' file; do
+            [[ -f "$file" && ! -L "$file" ]]
+            uri="s3://$CODE_BUCKET/stepfunctions/${file##*/}"
+            aws s3 cp "$file" "$uri" --content-type application/json --only-show-errors
+            echo "ステートマシンへの反映（echo）: $uri"
+          done < "$RUNNER_TEMP/stepfunctions-files"
+      - name: S3 バージョニングの対応を案内
+        if: steps.sources.outputs.lambda == 'true' || steps.sources.outputs.stepfunctions == 'true'
+        run: echo "S3バージョニングが有効であるため、対応してください"
