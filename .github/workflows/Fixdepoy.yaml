@@ -152,7 +152,6 @@ jobs:
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') }}
     runs-on: ubuntu-latest
     environment: dev
-    timeout-minutes: 10
     permissions:
       contents: read
       id-token: write
