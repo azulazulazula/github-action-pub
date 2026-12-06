@@ -3,7 +3,7 @@ Fixdepoy のワークフローと必須ファイル
 ワークフロー
   .github/workflows/Fixdepoy.yaml
   main への push で cfnFIX、Fixsrc/lambda、または Fixsrc/stepfunctions 配下の JSON の変更を検知する。
-  deploy は plan の出力を受け取り、変更された CFN テンプレートのチェンジセットを依存順に作成する。
+  deploy は plan の出力を受け取り、変更された CFN テンプレートのチェンジセットを依存順に作成・適用する。
   src-deploy は Lambda のコード更新と Step Functions の定義ファイルの S3 配布を行う。
   dependency.json だけの変更では起動しない。
 
@@ -47,8 +47,8 @@ Fixdepoy のワークフローと必須ファイル
 
   待機に失敗したら describe-change-set で Status と StatusReason を確認する。
   差分なしと確認できた場合だけ成功扱いにし、それ以外は失敗として止める。
-  レビュー段階では execute-change-set を呼ばない。たとえば EC2 が新規 VPC の出力を
-  必要とする場合、VPC の適用が完了してから EC2 のチェンジセットを作る。
+  チェンジセット作成後に execute-change-set を呼び、スタックの作成・更新が完了するまで待つ。
+  たとえば EC2 が新規 VPC の出力を必要とする場合、VPC の適用が完了してから EC2 のチェンジセットを作る。
 
   AWS CLI リファレンス
     https://docs.aws.amazon.com/cli/latest/reference/cloudformation/create-change-set.html
