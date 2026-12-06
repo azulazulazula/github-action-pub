@@ -1,0 +1,29 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "ApplyFixdepoyChangeSets",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:CreateChangeSet",
+        "cloudformation:DescribeChangeSet",
+        "cloudformation:DeleteChangeSet",
+        "cloudformation:ExecuteChangeSet",
+        "cloudformation:DescribeStacks",
+        "cloudformation:DescribeStackEvents"
+      ],
+      "Resource": [
+        "arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-ecr/*",
+        "arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-vpc/*",
+        "arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-s3/*",
+        "arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-s3test/*",
+        "arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-ec2/*",
+        "arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-nlb/*",
+        "arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-ecs/*",
+        "arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-lambda-artifacts/*",
+        "arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-lambda/*",
+        "arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-stepfunctions/*"
+      ]
+    }
+  ]
+}

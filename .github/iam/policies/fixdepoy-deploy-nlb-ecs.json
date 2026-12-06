@@ -32,7 +32,9 @@
         "StringLike": {
           "aws:RequestTag/Name": [
             "eiei-mun-nlb-??????????????",
-            "eiei-mun-ecs-??????????????"
+            "eiei-mun-nlb",
+            "eiei-mun-ecs-??????????????",
+            "eiei-mun-ecs"
           ]
         }
       }
@@ -63,7 +65,9 @@
         "StringLike": {
           "aws:ResourceTag/Name": [
             "eiei-mun-nlb-??????????????",
-            "eiei-mun-ecs-??????????????"
+            "eiei-mun-nlb",
+            "eiei-mun-ecs-??????????????",
+            "eiei-mun-ecs"
           ]
         }
       }
@@ -84,9 +88,13 @@
       ],
       "Resource": [
         "arn:aws:elasticloadbalancing:ap-south-1:798452926315:loadbalancer/net/eiei-mun-nlb-??????????????/*",
+        "arn:aws:elasticloadbalancing:ap-south-1:798452926315:loadbalancer/net/eiei-mun-nlb/*",
         "arn:aws:elasticloadbalancing:ap-south-1:798452926315:listener/net/eiei-mun-nlb-??????????????/*",
+        "arn:aws:elasticloadbalancing:ap-south-1:798452926315:listener/net/eiei-mun-nlb/*",
         "arn:aws:elasticloadbalancing:ap-south-1:798452926315:targetgroup/eiei-mun-nlb-??????????????-b/*",
-        "arn:aws:elasticloadbalancing:ap-south-1:798452926315:targetgroup/eiei-mun-nlb-??????????????-g/*"
+        "arn:aws:elasticloadbalancing:ap-south-1:798452926315:targetgroup/eiei-mun-nlb-b/*",
+        "arn:aws:elasticloadbalancing:ap-south-1:798452926315:targetgroup/eiei-mun-nlb-??????????????-g/*",
+        "arn:aws:elasticloadbalancing:ap-south-1:798452926315:targetgroup/eiei-mun-nlb-g/*"
       ]
     },
     {
@@ -98,7 +106,10 @@
         "ecs:DeleteCluster",
         "ecs:TagResource"
       ],
-      "Resource": "arn:aws:ecs:ap-south-1:798452926315:cluster/eiei-mun-ecs-??????????????"
+      "Resource": [
+        "arn:aws:ecs:ap-south-1:798452926315:cluster/eiei-mun-ecs-??????????????",
+        "arn:aws:ecs:ap-south-1:798452926315:cluster/eiei-mun-ecs"
+      ]
     },
     {
       "Sid": "ManageEcsTaskDefinition",
@@ -109,7 +120,10 @@
         "ecs:DeregisterTaskDefinition",
         "ecs:TagResource"
       ],
-      "Resource": "arn:aws:ecs:ap-south-1:798452926315:task-definition/eiei-mun-ecs-??????????????:*"
+      "Resource": [
+        "arn:aws:ecs:ap-south-1:798452926315:task-definition/eiei-mun-ecs-??????????????:*",
+        "arn:aws:ecs:ap-south-1:798452926315:task-definition/eiei-mun-ecs:*"
+      ]
     },
     {
       "Sid": "DeregisterTaskDefinitionsThroughCloudFormation",
@@ -136,7 +150,10 @@
         "ecs:DeleteService",
         "ecs:TagResource"
       ],
-      "Resource": "arn:aws:ecs:ap-south-1:798452926315:service/eiei-mun-ecs-??????????????/eiei-mun-ecs-??????????????"
+      "Resource": [
+        "arn:aws:ecs:ap-south-1:798452926315:service/eiei-mun-ecs-??????????????/eiei-mun-ecs-??????????????",
+        "arn:aws:ecs:ap-south-1:798452926315:service/eiei-mun-ecs/eiei-mun-ecs"
+      ]
     },
     {
       "Sid": "ReadEcsDeploymentStatus",
@@ -144,7 +161,9 @@
       "Action": "ecs:DescribeServiceDeployments",
       "Resource": [
         "arn:aws:ecs:ap-south-1:798452926315:service/eiei-mun-ecs-??????????????/eiei-mun-ecs-??????????????",
-        "arn:aws:ecs:ap-south-1:798452926315:service-deployment/eiei-mun-ecs-??????????????/eiei-mun-ecs-??????????????/*"
+        "arn:aws:ecs:ap-south-1:798452926315:service/eiei-mun-ecs/eiei-mun-ecs",
+        "arn:aws:ecs:ap-south-1:798452926315:service-deployment/eiei-mun-ecs-??????????????/eiei-mun-ecs-??????????????/*",
+        "arn:aws:ecs:ap-south-1:798452926315:service-deployment/eiei-mun-ecs/eiei-mun-ecs/*"
       ]
     },
     {
@@ -159,7 +178,10 @@
         "iam:ListAttachedRolePolicies",
         "iam:ListRolePolicies"
       ],
-      "Resource": "arn:aws:iam::798452926315:role/eiei-mun-ecs-??????????????-nlb"
+      "Resource": [
+        "arn:aws:iam::798452926315:role/eiei-mun-ecs-??????????????-nlb",
+        "arn:aws:iam::798452926315:role/eiei-mun-ecs-nlb"
+      ]
     },
     {
       "Sid": "AttachOnlyLoadBalancerPolicy",
@@ -168,7 +190,10 @@
         "iam:AttachRolePolicy",
         "iam:DetachRolePolicy"
       ],
-      "Resource": "arn:aws:iam::798452926315:role/eiei-mun-ecs-??????????????-nlb",
+      "Resource": [
+        "arn:aws:iam::798452926315:role/eiei-mun-ecs-??????????????-nlb",
+        "arn:aws:iam::798452926315:role/eiei-mun-ecs-nlb"
+      ],
       "Condition": {
         "ArnEquals": {
           "iam:PolicyARN": "arn:aws:iam::aws:policy/AmazonECSInfrastructureRolePolicyForLoadBalancers"
@@ -179,7 +204,10 @@
       "Sid": "PassInfrastructureRoleToEcs",
       "Effect": "Allow",
       "Action": "iam:PassRole",
-      "Resource": "arn:aws:iam::798452926315:role/eiei-mun-ecs-??????????????-nlb",
+      "Resource": [
+        "arn:aws:iam::798452926315:role/eiei-mun-ecs-??????????????-nlb",
+        "arn:aws:iam::798452926315:role/eiei-mun-ecs-nlb"
+      ],
       "Condition": {
         "StringEquals": {
           "iam:PassedToService": "ecs.amazonaws.com"

@@ -63,11 +63,14 @@ jobs:
           cat "$RUNNER_TEMP/fixdepoy-components.txt"
 
   deploy:
-    name: 対象コンポーネントのチェンジセットを作成
+    name: 対象コンポーネントのチェンジセットを適用
     needs: plan
     if: needs.plan.outputs.components != ''
     runs-on: ubuntu-latest
     environment: dev
+    concurrency:
+      group: fixdepoy-cfn-dev
+      queue: max
     permissions:
       contents: read
       id-token: write
@@ -86,54 +89,95 @@ jobs:
       - name: AWS 接続を確認
         run: aws sts get-caller-identity --query Account --output text --no-cli-pager
 
-      - name: 依存順にチェンジセットを作成
-        timeout-minutes: 30
+      - name: 依存順にチェンジセットを作成・適用
+        timeout-minutes: 120
         env:
           COMPONENTS: ${{ needs.plan.outputs.components }}
         run: |
           set -euo pipefail
-          timestamp=$(date -u +%Y%m%d%H%M%S)
-          result=0
+          cf() {
+            aws cloudformation "$@" --no-cli-pager
+          }
           while IFS= read -r component; do
             template=".github/workflows/cfnFIX/$component.yaml"
-            stack_name="eiei-mun-${component,,}-$timestamp"
-            change_set_name="cs-${timestamp:0:8}-$(openssl rand -hex 4)"
-            if [[ "$component" == Lambda ]]; then
-              account=$(aws sts get-caller-identity --query Account --output text --no-cli-pager)
-              lambda_bucket="$account-$AWS_REGION-fixdepoy-lambda-code"
+            stack_name="eiei-mun-${component,,}"
+            if [[ "$component" == LambdaArtifacts ]]; then
+              stack_name=eiei-mun-lambda-artifacts
+            fi
+            change_set_name="$stack_name-$(date -u +%Y%m%d%H%M%S)"
+            if ! status=$(cf describe-stacks --stack-name "$stack_name" \
+              --query 'Stacks[0].StackStatus' --output text 2>&1); then
+              if [[ "$status" != *"(ValidationError)"*"Stack with id $stack_name does not exist"* ]]; then
+                printf '%s\n' "$status" >&2
+                exit 1
+              fi
+              status=ABSENT
+            fi
+            case "$status" in
+              ABSENT|REVIEW_IN_PROGRESS)
+                change_set_type=CREATE
+                waiter=stack-create-complete
+                ;;
+              CREATE_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE|IMPORT_COMPLETE|IMPORT_ROLLBACK_COMPLETE)
+                change_set_type=UPDATE
+                waiter=stack-update-complete
+                ;;
+              *)
+                printf 'スタック %s は適用できない状態です: %s\n' "$stack_name" "$status" >&2
+                exit 1
+                ;;
+            esac
+            if [[ "$component" == Lambda && "$change_set_type" == CREATE ]]; then
+              lambda_bucket="$DEPLOY_AWS_ACCOUNT-$AWS_REGION-fixdepoy-lambda-code"
               lambda_key="lambda/staging/$stack_name.zip"
               archive="$RUNNER_TEMP/$stack_name.zip"
               git cat-file -e HEAD:Fixsrc/lambda/index.py
               git archive --format=zip --output "$archive" HEAD:Fixsrc/lambda
-              if ! aws s3api put-object --bucket "$lambda_bucket" --key "$lambda_key" \
+              if ! upload=$(aws s3api put-object --bucket "$lambda_bucket" --key "$lambda_key" \
                 --body "$archive" --content-type application/zip --if-none-match '*' \
-                --query VersionId --output text --no-cli-pager; then
-                result=1
-                continue
+                --no-cli-pager 2>&1); then
+                if [[ "$upload" != *"(PreconditionFailed)"* ]]; then
+                  printf '%s\n' "$upload" >&2
+                  exit 1
+                fi
+                printf '既存の初期 ZIP を使用します: s3://%s/%s\n' "$lambda_bucket" "$lambda_key"
               fi
             fi
-            printf 'スタック: %s / チェンジセット: %s (%s)\n' "$stack_name" "$change_set_name" "$template"
-            if ! change_set_id=$(aws cloudformation create-change-set \
+            printf 'スタック: %s / チェンジセット: %s (%s)\n' "$stack_name" "$change_set_name" "$change_set_type"
+            response=$(cf create-change-set \
               --stack-name "$stack_name" \
               --change-set-name "$change_set_name" \
-              --change-set-type CREATE \
+              --change-set-type "$change_set_type" \
               --template-body "file://$template" \
               --capabilities CAPABILITY_NAMED_IAM \
               --client-token "fixdepoy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$component" \
-              --query Id --output text --no-cli-pager); then
-              result=1
-              continue
-            fi
+              --query '[Id,StackId]' --output text)
+            read -r change_set_id stack_id <<< "$response"
             printf 'チェンジセット ARN: %s\n' "$change_set_id"
-            if ! timeout 240 aws cloudformation wait change-set-create-complete \
+            if ! timeout 600 aws cloudformation wait change-set-create-complete \
               --change-set-name "$change_set_id" --no-cli-pager; then
-              result=1
-              aws cloudformation describe-change-set --change-set-name "$change_set_id" \
-                --query '{Status:Status,Reason:StatusReason}' --no-cli-pager || true
-              continue
+              details=$(cf describe-change-set --change-set-name "$change_set_id" \
+                --query '[Status,StatusReason]' --output text)
+              IFS=$'\t' read -r change_set_status reason <<< "$details"
+              if [[ "$change_set_type" == UPDATE && "$change_set_status" == FAILED &&
+                ( "$reason" == *"didn't contain changes"* || "$reason" == *"No updates are to be performed"* ) ]]; then
+                printf '差分なし: %s\n' "$stack_name"
+                cf delete-change-set --change-set-name "$change_set_id"
+                continue
+              fi
+              printf '%s\n' "$details" >&2
+              exit 1
             fi
+            cf execute-change-set --change-set-name "$change_set_id" \
+              --client-request-token "fixdepoy-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$component"
+            if ! timeout 3600 aws cloudformation wait "$waiter" --stack-name "$stack_id" --no-cli-pager; then
+              cf describe-stack-events --stack-name "$stack_id" --no-paginate \
+                --query 'StackEvents[:15].[Timestamp,LogicalResourceId,ResourceStatus,ResourceStatusReason]' \
+                --output table || true
+              exit 1
+            fi
+            printf '適用完了: %s (%s)\n' "$stack_name" "$change_set_type" >> "$GITHUB_STEP_SUMMARY"
           done <<< "$COMPONENTS"
-          exit "$result"
 
   src-deploy:
     name: アプリケーションソースを配布
