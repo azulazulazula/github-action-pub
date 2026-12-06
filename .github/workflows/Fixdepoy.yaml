@@ -16,6 +16,7 @@ on:
     paths:
       - '.github/workflows/cfnFIX/**'
       - '!.github/workflows/cfnFIX/dependency.json'
+      - 'Fixsrc/lambda/**'
 
 permissions:
   contents: read
@@ -102,6 +103,7 @@ jobs:
               lambda_bucket="$account-$AWS_REGION-fixdepoy-lambda-code"
               lambda_key="lambda/staging/$stack_name.zip"
               archive="$RUNNER_TEMP/$stack_name.zip"
+              git cat-file -e HEAD:Fixsrc/lambda/index.py
               git archive --format=zip --output "$archive" HEAD:Fixsrc/lambda
               if ! aws s3api put-object --bucket "$lambda_bucket" --key "$lambda_key" \
                 --body "$archive" --content-type application/zip --if-none-match '*' \
@@ -138,6 +140,10 @@ jobs:
                   --query "StackEvents[?ResourceStatus=='CREATE_FAILED'].[LogicalResourceId,ResourceStatusReason]" --no-cli-pager || true
                 exit 1
               fi
+              function_url=$(aws cloudformation describe-stacks --stack-name "$stack_name" \
+                --query "Stacks[0].Outputs[?OutputKey=='FunctionUrl'].OutputValue | [0]" --output text --no-cli-pager)
+              [[ "$function_url" == https://* ]]
+              printf 'Lambda Function URL (AWS IAM): %s\n' "$function_url" >> "$GITHUB_STEP_SUMMARY"
               printf 'lambda_bucket=%s\nlambda_key=%s\n' "$lambda_bucket" "$lambda_key" >> "$GITHUB_OUTPUT"
             fi
           done <<< "$COMPONENTS"

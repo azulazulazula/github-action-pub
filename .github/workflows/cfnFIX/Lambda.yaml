@@ -60,6 +60,19 @@ Resources:
         S3Bucket: !Sub '${AWS::AccountId}-${AWS::Region}-fixdepoy-lambda-code'
         S3Key: !Sub 'lambda/staging/${AWS::StackName}.zip'
 
+  FunctionUrl:
+    Type: AWS::Lambda::Url
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Gives authorized callers an HTTPS endpoint for the sample handler.
+        must:
+          - Require signed IAM requests.
+    Properties:
+      TargetFunctionArn: !GetAtt Function.Arn
+      AuthType: AWS_IAM
+
 Outputs:
   FunctionName:
     Value: !Ref Function
+  FunctionUrl:
+    Value: !GetAtt FunctionUrl.FunctionUrl

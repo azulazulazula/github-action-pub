@@ -83,6 +83,9 @@
       "Effect": "Allow",
       "Action": [
         "lambda:CreateFunction",
+        "lambda:CreateFunctionUrlConfig",
+        "lambda:GetFunctionUrlConfig",
+        "lambda:DeleteFunctionUrlConfig",
         "lambda:GetFunction",
         "lambda:GetFunctionConfiguration",
         "lambda:GetFunctionCodeSigningConfig",

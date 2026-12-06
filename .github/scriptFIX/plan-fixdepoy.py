@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select changed cfnFIX components in dependency order."""
+"""Select changed CloudFormation components and Lambda source in dependency order."""
 
 import argparse
 import json
@@ -12,6 +12,7 @@ import sys
 
 
 ROOT = Path(".github/workflows/cfnFIX")
+LAMBDA_SOURCE = Path("Fixsrc/lambda")
 
 
 def deployment_order(before: str, after: str) -> list[str]:
@@ -41,12 +42,16 @@ def deployment_order(before: str, after: str) -> list[str]:
         ).decode().strip()
 
     changed = subprocess.check_output(
-        ["git", "diff", "--name-only", "--no-renames", "-z", before, after, "--", ROOT.as_posix()]
+        ["git", "diff", "--name-only", "--no-renames", "-z", before, after, "--",
+         ROOT.as_posix(), LAMBDA_SOURCE.as_posix()]
     ).decode("utf-8").split("\0")
     selected = {paths[path] for path in changed if path in paths}
+    if "Lambda" in graph and any(path.startswith(f"{LAMBDA_SOURCE.as_posix()}/") for path in changed):
+        selected.add("Lambda")
     unknown = [
         path for path in changed
-        if path and path != manifest.as_posix() and path not in paths and Path(path).is_file()
+        if path.startswith(f"{ROOT.as_posix()}/")
+        and path != manifest.as_posix() and path not in paths and Path(path).is_file()
     ]
     if unknown:
         raise ValueError(f"Changed paths missing from dependency.json: {', '.join(unknown)}")
