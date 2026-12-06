@@ -58,6 +58,7 @@ Resources:
       Timeout: 3
       Code:
         S3Bucket: !Sub '${AWS::AccountId}-${AWS::Region}-fixdepoy-lambda-code'
+        # Place the initial ZIP at this key before creating the stack.
         S3Key: lambda/eiei-mun-lambda.zip
 
   FunctionUrl:
