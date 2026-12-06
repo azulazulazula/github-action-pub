@@ -1,16 +1,6 @@
 name: Fixdepoy
 
 on:
-  workflow_dispatch:
-    inputs:
-      component:
-        description: '検証対象。Lambda を選んだ場合はスタック作成まで実行する'
-        type: choice
-        default: VPC
-        options:
-          - VPC
-          - LambdaArtifacts
-          - Lambda
   push:
     branches: [main]
     paths:
@@ -28,7 +18,6 @@ env:
 
 jobs:
   plan:
-    if: github.ref == 'refs/heads/main'
     name: 変更されたコンポーネントを依存順に並べる
     runs-on: ubuntu-latest
     outputs:
@@ -43,26 +32,20 @@ jobs:
       - name: デプロイ計画を作成
         id: plan
         env:
-          EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
           AFTER_SHA: ${{ github.sha }}
-          MANUAL_COMPONENT: ${{ inputs.component }}
         run: |
           set -euo pipefail
+          before="$BEFORE_SHA"
+          if [[ "$before" == 0000000000000000000000000000000000000000 ]]; then
+            before=$(git hash-object -t tree --stdin </dev/null)
+          fi
+          python3 .github/scriptFIX/plan-fixdepoy.py "$before" "$AFTER_SHA" \
+            > "$RUNNER_TEMP/fixdepoy-components.txt"
+          changed_sources=$(git diff --name-only --no-renames "$before" "$AFTER_SHA" -- Fixsrc/lambda/)
           lambda_changed=false
-          if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
-            printf '%s\n' "${MANUAL_COMPONENT:-VPC}" > "$RUNNER_TEMP/fixdepoy-components.txt"
-          else
-            python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
-              > "$RUNNER_TEMP/fixdepoy-components.txt"
-            before="$BEFORE_SHA"
-            if [[ "$before" == 0000000000000000000000000000000000000000 ]]; then
-              before=$(git hash-object -t tree --stdin </dev/null)
-            fi
-            changed_sources=$(git diff --name-only --no-renames "$before" "$AFTER_SHA" -- Fixsrc/lambda/)
-            if [[ -n "$changed_sources" ]]; then
-              lambda_changed=true
-            fi
+          if [[ -n "$changed_sources" ]]; then
+            lambda_changed=true
           fi
           {
             printf 'lambda_changed=%s\n' "$lambda_changed"
@@ -79,9 +62,6 @@ jobs:
     if: needs.plan.outputs.components != ''
     runs-on: ubuntu-latest
     environment: dev
-    outputs:
-      lambda_bucket: ${{ steps.changesets.outputs.lambda_bucket }}
-      lambda_key: ${{ steps.changesets.outputs.lambda_key }}
     permissions:
       contents: read
       id-token: write
@@ -101,11 +81,9 @@ jobs:
         run: aws sts get-caller-identity --query Account --output text --no-cli-pager
 
       - name: 依存順にチェンジセットを作成
-        id: changesets
         timeout-minutes: 30
         env:
           COMPONENTS: ${{ needs.plan.outputs.components }}
-          RELEASE_LAMBDA: ${{ github.event_name == 'workflow_dispatch' && inputs.component == 'Lambda' }}
         run: |
           set -euo pipefail
           timestamp=$(date -u +%Y%m%d%H%M%S)
@@ -148,49 +126,8 @@ jobs:
                 --query '{Status:Status,Reason:StatusReason}' --no-cli-pager || true
               continue
             fi
-            if [[ "$component" == Lambda && "$RELEASE_LAMBDA" == true ]]; then
-              aws cloudformation execute-change-set --change-set-name "$change_set_id" --no-cli-pager
-              if ! timeout 600 aws cloudformation wait stack-create-complete \
-                --stack-name "$stack_name" --no-cli-pager; then
-                aws cloudformation describe-stack-events --stack-name "$stack_name" --no-paginate \
-                  --query "StackEvents[?ResourceStatus=='CREATE_FAILED'].[LogicalResourceId,ResourceStatusReason]" --no-cli-pager || true
-                exit 1
-              fi
-              function_url=$(aws cloudformation describe-stacks --stack-name "$stack_name" \
-                --query "Stacks[0].Outputs[?OutputKey=='FunctionUrl'].OutputValue | [0]" --output text --no-cli-pager)
-              [[ "$function_url" == https://* ]]
-              printf 'Lambda Function URL (AWS IAM): %s\n' "$function_url" >> "$GITHUB_STEP_SUMMARY"
-              printf 'lambda_bucket=%s\nlambda_key=%s\n' "$lambda_bucket" "$lambda_key" >> "$GITHUB_OUTPUT"
-            fi
           done <<< "$COMPONENTS"
           exit "$result"
-
-  scipt-deploy:
-    needs: deploy
-    runs-on: ubuntu-latest
-    environment: dev
-    permissions:
-      id-token: write
-    steps:
-      - name: 後続ジョブの起動を確認
-        run: echo "scipt-deploy started"
-      - uses: aws-actions/configure-aws-credentials@v6.3.0
-        if: needs.deploy.outputs.lambda_key != ''
-        with:
-          role-to-assume: ${{ env.DEPLOY_AWS_ROLE }}
-          aws-region: ${{ env.DEPLOY_AWS_REGION }}
-          allowed-account-ids: ${{ env.DEPLOY_AWS_ACCOUNT }}
-      - name: リリース済み Lambda の ZIP を S3 内でコピー
-        if: needs.deploy.outputs.lambda_key != ''
-        env:
-          LAMBDA_BUCKET: ${{ needs.deploy.outputs.lambda_bucket }}
-          LAMBDA_KEY: ${{ needs.deploy.outputs.lambda_key }}
-        run: |
-          set -euo pipefail
-          release_key="lambda/releases/${LAMBDA_KEY##*/}"
-          aws s3api copy-object --bucket "$LAMBDA_BUCKET" --key "$release_key" \
-            --copy-source "$LAMBDA_BUCKET/$LAMBDA_KEY" --no-cli-pager
-          printf 'Lambda リリース ZIP: s3://%s/%s\n' "$LAMBDA_BUCKET" "$release_key" >> "$GITHUB_STEP_SUMMARY"
 
   lambda-deploy:
     name: 既存 Lambda のコードを更新

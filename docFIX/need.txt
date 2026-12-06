@@ -2,11 +2,10 @@ Fixdepoy のワークフローと必須ファイル
 
 ワークフロー
   .github/workflows/Fixdepoy.yaml
-  main への push で cfnFIX 配下の変更を検知する。
-  plan の出力を同じワークフローの deploy が受け取り、対象のテンプレートパスと日時付きスタック名候補を依存順に表示する。
-  ECR が対象に含まれる場合だけ、dev の ap-south-1 に新規スタックを作成する。
+  main への push で cfnFIX または Fixsrc/lambda 配下の変更を検知する。
+  deploy は plan の出力を受け取り、変更された CFN テンプレートのチェンジセットを依存順に作成する。
+  lambda-deploy は Lambda ソースに差分がある場合に既存関数のコードを更新する。
   dependency.json だけの変更では起動しない。
-  main で手動起動した場合は VPC だけを確認する。
 
 仕様
   docFIX/仕様.md
@@ -17,12 +16,12 @@ Fixdepoy のワークフローと必須ファイル
   .github/workflows/cfnFIX/dependency.json
     コンポーネント名と depends_on を定義する。
   .github/workflows/cfnFIX/<コンポーネント>.yaml
-    変更検知の対象となる CFN テンプレート。現在の手動確認では VPC.yaml のパスを表示する。
+    変更検知の対象となる CFN テンプレート。
 
 参考情報　CloudFormation のチェンジセットを作る
 
-  Fixdepoy の deploy ジョブを CloudFormation 版にするときは、対象コンポーネントを既存のテンプレートと
-  スタック名に対応付け、AWS CLI でチェンジセットを作る。CFN の YAML は file:// で直接渡せる。
+  Fixdepoy の deploy ジョブは、対象コンポーネントをテンプレートとスタック名に対応付け、
+  AWS CLI でチェンジセットを作る。CFN の YAML は file:// で直接渡せる。
   計画スクリプトは引き続き Git の差分と dependency.json を読む。
 
   既存スタック（UPDATE）の例。stack と template には対象の値を入れる。
