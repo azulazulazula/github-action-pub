@@ -21,6 +21,11 @@ on:
 permissions:
   contents: read
 
+env:
+  DEPLOY_AWS_ROLE: arn:aws:iam::798452926315:role/ra-men-role
+  DEPLOY_AWS_REGION: ap-south-1
+  DEPLOY_AWS_ACCOUNT: "798452926315"
+
 jobs:
   plan:
     if: github.ref == 'refs/heads/main'
@@ -28,6 +33,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       components: ${{ steps.plan.outputs.components }}
+      lambda_changed: ${{ steps.plan.outputs.lambda_changed }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -43,13 +49,23 @@ jobs:
           MANUAL_COMPONENT: ${{ inputs.component }}
         run: |
           set -euo pipefail
+          lambda_changed=false
           if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
             printf '%s\n' "${MANUAL_COMPONENT:-VPC}" > "$RUNNER_TEMP/fixdepoy-components.txt"
           else
             python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
               > "$RUNNER_TEMP/fixdepoy-components.txt"
+            before="$BEFORE_SHA"
+            if [[ "$before" == 0000000000000000000000000000000000000000 ]]; then
+              before=$(git hash-object -t tree --stdin </dev/null)
+            fi
+            changed_sources=$(git diff --name-only --no-renames "$before" "$AFTER_SHA" -- Fixsrc/lambda/)
+            if [[ -n "$changed_sources" ]]; then
+              lambda_changed=true
+            fi
           fi
           {
+            printf 'lambda_changed=%s\n' "$lambda_changed"
             printf 'components<<FIXDEPOY_COMPONENTS_END\n'
             cat "$RUNNER_TEMP/fixdepoy-components.txt"
             printf 'FIXDEPOY_COMPONENTS_END\n'
@@ -77,9 +93,9 @@ jobs:
       - name: AWS に OIDC で接続
         uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
-          aws-region: ap-south-1
-          allowed-account-ids: "798452926315"
+          role-to-assume: ${{ env.DEPLOY_AWS_ROLE }}
+          aws-region: ${{ env.DEPLOY_AWS_REGION }}
+          allowed-account-ids: ${{ env.DEPLOY_AWS_ACCOUNT }}
 
       - name: AWS 接続を確認
         run: aws sts get-caller-identity --query Account --output text --no-cli-pager
@@ -161,9 +177,9 @@ jobs:
       - uses: aws-actions/configure-aws-credentials@v6.3.0
         if: needs.deploy.outputs.lambda_key != ''
         with:
-          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
-          aws-region: ap-south-1
-          allowed-account-ids: "798452926315"
+          role-to-assume: ${{ env.DEPLOY_AWS_ROLE }}
+          aws-region: ${{ env.DEPLOY_AWS_REGION }}
+          allowed-account-ids: ${{ env.DEPLOY_AWS_ACCOUNT }}
       - name: リリース済み Lambda の ZIP を S3 内でコピー
         if: needs.deploy.outputs.lambda_key != ''
         env:
@@ -175,3 +191,55 @@ jobs:
           aws s3api copy-object --bucket "$LAMBDA_BUCKET" --key "$release_key" \
             --copy-source "$LAMBDA_BUCKET/$LAMBDA_KEY" --no-cli-pager
           printf 'Lambda リリース ZIP: s3://%s/%s\n' "$LAMBDA_BUCKET" "$release_key" >> "$GITHUB_STEP_SUMMARY"
+
+  lambda-deploy:
+    name: 既存 Lambda のコードを更新
+    needs: plan
+    if: needs.plan.outputs.lambda_changed == 'true'
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 10
+    concurrency:
+      group: fixdepoy-lambda-source-dev
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ env.DEPLOY_AWS_ROLE }}
+          aws-region: ${{ env.DEPLOY_AWS_REGION }}
+          allowed-account-ids: ${{ env.DEPLOY_AWS_ACCOUNT }}
+      - name: ZIP を配布して更新成功を待つ
+        env:
+          FUNCTION_NAME: ${{ vars.FIXDEPOY_LAMBDA_FUNCTION }}
+          CODE_BUCKET: ${{ vars.FIXDEPOY_LAMBDA_CODE_BUCKET }}
+        run: |
+          set -euo pipefail
+          : "${FUNCTION_NAME:?FIXDEPOY_LAMBDA_FUNCTION を設定してください}"
+          : "${CODE_BUCKET:?FIXDEPOY_LAMBDA_CODE_BUCKET を設定してください}"
+          filename="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.zip"
+          archive="$RUNNER_TEMP/$filename"
+          key="lambda/updates/$filename"
+          release_key="lambda/releases/updates/$filename"
+          git cat-file -e HEAD:Fixsrc/lambda/index.py
+          git archive --format=zip --output "$archive" HEAD:Fixsrc/lambda
+          version=$(aws s3api put-object --bucket "$CODE_BUCKET" --key "$key" --body "$archive" \
+            --content-type application/zip --if-none-match '*' --query VersionId --output text --no-cli-pager)
+          if [[ -z "$version" || "$version" == None || "$version" == null ]]; then
+            echo 'S3 バケットのバージョニングを有効にしてください' >&2
+            exit 1
+          fi
+          aws lambda update-function-code --function-name "$FUNCTION_NAME" \
+            --s3-bucket "$CODE_BUCKET" --s3-key "$key" --s3-object-version "$version" \
+            --query LastUpdateStatus --output text --no-cli-pager
+          aws lambda wait function-updated-v2 --function-name "$FUNCTION_NAME" --no-cli-pager
+          encoded_version=$(jq -rn --arg version "$version" '$version | @uri')
+          aws s3api copy-object --bucket "$CODE_BUCKET" --key "$release_key" \
+            --copy-source "$CODE_BUCKET/$key?versionId=$encoded_version" --no-cli-pager
+          printf 'Lambda %s を更新しました。リリース ZIP は s3://%s/%s です。\n' \
+            "$FUNCTION_NAME" "$CODE_BUCKET" "$release_key" >> "$GITHUB_STEP_SUMMARY"
