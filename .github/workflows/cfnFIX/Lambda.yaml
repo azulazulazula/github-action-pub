@@ -1,0 +1,78 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Fixdepoy Lambda that loads its deployment ZIP from the same-region S3 bucket.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
+Resources:
+  FunctionLogs:
+    Type: AWS::Logs::LogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Keeps invocation logs for seven days.
+    Properties:
+      LogGroupName: !Sub '/aws/lambda/${AWS::StackName}'
+      RetentionInDays: 7
+
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Restricts the sample handler to writing its own logs.
+        must:
+          - Preserve the existing Lambda execution-role permissions boundary.
+    Properties:
+      RoleName: !Sub '${AWS::StackName}-execution'
+      PermissionsBoundary: !Sub 'arn:${AWS::Partition}:iam::${AWS::AccountId}:policy/DenkaHelloWorldLambdaExecutionBoundary'
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: lambda.amazonaws.com
+            Action: sts:AssumeRole
+      Policies:
+        - PolicyName: WriteFunctionLogs
+          PolicyDocument:
+            Version: "2012-10-17"
+            Statement:
+              - Effect: Allow
+                Action: [logs:CreateLogStream, logs:PutLogEvents]
+                Resource: !Sub 'arn:${AWS::Partition}:logs:${AWS::Region}:${AWS::AccountId}:log-group:/aws/lambda/${AWS::StackName}:log-stream:*'
+
+  Function:
+    Type: AWS::Lambda::Function
+    DependsOn: FunctionLogs
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Deploys the ZIP produced from Fixsrc/lambda for this stack.
+        must:
+          - Upload the unique stack-specific ZIP before creating the change set.
+          - Keep the artifact bucket in the same Region.
+    Properties:
+      FunctionName: !Ref AWS::StackName
+      Runtime: python3.13
+      Handler: index.handler
+      Role: !GetAtt ExecutionRole.Arn
+      Timeout: 3
+      Code:
+        S3Bucket: !Sub '${AWS::AccountId}-${AWS::Region}-fixdepoy-lambda-code'
+        S3Key: !Sub 'lambda/staging/${AWS::StackName}.zip'
+
+  FunctionUrl:
+    Type: AWS::Lambda::Url
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Gives authorized callers an HTTPS endpoint for the sample handler.
+        must:
+          - Require signed IAM requests.
+    Properties:
+      TargetFunctionArn: !GetAtt Function.Arn
+      AuthType: AWS_IAM
+
+Outputs:
+  FunctionName:
+    Value: !Ref Function
+  FunctionUrl:
+    Value: !GetAtt FunctionUrl.FunctionUrl

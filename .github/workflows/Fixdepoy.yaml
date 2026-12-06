@@ -2,11 +2,21 @@ name: Fixdepoy
 
 on:
   workflow_dispatch:
+    inputs:
+      component:
+        description: '検証対象。Lambda を選んだ場合はスタック作成まで実行する'
+        type: choice
+        default: VPC
+        options:
+          - VPC
+          - LambdaArtifacts
+          - Lambda
   push:
     branches: [main]
     paths:
       - '.github/workflows/cfnFIX/**'
       - '!.github/workflows/cfnFIX/dependency.json'
+      - 'Fixsrc/lambda/**'
 
 permissions:
   contents: read
@@ -30,10 +40,11 @@ jobs:
           EVENT_NAME: ${{ github.event_name }}
           BEFORE_SHA: ${{ github.event.before }}
           AFTER_SHA: ${{ github.sha }}
+          MANUAL_COMPONENT: ${{ inputs.component }}
         run: |
           set -euo pipefail
           if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
-            printf '%s\n' VPC > "$RUNNER_TEMP/fixdepoy-components.txt"
+            printf '%s\n' "${MANUAL_COMPONENT:-VPC}" > "$RUNNER_TEMP/fixdepoy-components.txt"
           else
             python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
               > "$RUNNER_TEMP/fixdepoy-components.txt"
@@ -52,6 +63,9 @@ jobs:
     if: needs.plan.outputs.components != ''
     runs-on: ubuntu-latest
     environment: dev
+    outputs:
+      lambda_bucket: ${{ steps.changesets.outputs.lambda_bucket }}
+      lambda_key: ${{ steps.changesets.outputs.lambda_key }}
     permissions:
       contents: read
       id-token: write
@@ -71,9 +85,11 @@ jobs:
         run: aws sts get-caller-identity --query Account --output text --no-cli-pager
 
       - name: 依存順にチェンジセットを作成
+        id: changesets
         timeout-minutes: 30
         env:
           COMPONENTS: ${{ needs.plan.outputs.components }}
+          RELEASE_LAMBDA: ${{ github.event_name == 'workflow_dispatch' && inputs.component == 'Lambda' }}
         run: |
           set -euo pipefail
           timestamp=$(date -u +%Y%m%d%H%M%S)
@@ -82,6 +98,20 @@ jobs:
             template=".github/workflows/cfnFIX/$component.yaml"
             stack_name="eiei-mun-${component,,}-$timestamp"
             change_set_name="cs-${timestamp:0:8}-$(openssl rand -hex 4)"
+            if [[ "$component" == Lambda ]]; then
+              account=$(aws sts get-caller-identity --query Account --output text --no-cli-pager)
+              lambda_bucket="$account-$AWS_REGION-fixdepoy-lambda-code"
+              lambda_key="lambda/staging/$stack_name.zip"
+              archive="$RUNNER_TEMP/$stack_name.zip"
+              git cat-file -e HEAD:Fixsrc/lambda/index.py
+              git archive --format=zip --output "$archive" HEAD:Fixsrc/lambda
+              if ! aws s3api put-object --bucket "$lambda_bucket" --key "$lambda_key" \
+                --body "$archive" --content-type application/zip --if-none-match '*' \
+                --query VersionId --output text --no-cli-pager; then
+                result=1
+                continue
+              fi
+            fi
             printf 'スタック: %s / チェンジセット: %s (%s)\n' "$stack_name" "$change_set_name" "$template"
             if ! change_set_id=$(aws cloudformation create-change-set \
               --stack-name "$stack_name" \
@@ -100,6 +130,21 @@ jobs:
               result=1
               aws cloudformation describe-change-set --change-set-name "$change_set_id" \
                 --query '{Status:Status,Reason:StatusReason}' --no-cli-pager || true
+              continue
+            fi
+            if [[ "$component" == Lambda && "$RELEASE_LAMBDA" == true ]]; then
+              aws cloudformation execute-change-set --change-set-name "$change_set_id" --no-cli-pager
+              if ! timeout 600 aws cloudformation wait stack-create-complete \
+                --stack-name "$stack_name" --no-cli-pager; then
+                aws cloudformation describe-stack-events --stack-name "$stack_name" --no-paginate \
+                  --query "StackEvents[?ResourceStatus=='CREATE_FAILED'].[LogicalResourceId,ResourceStatusReason]" --no-cli-pager || true
+                exit 1
+              fi
+              function_url=$(aws cloudformation describe-stacks --stack-name "$stack_name" \
+                --query "Stacks[0].Outputs[?OutputKey=='FunctionUrl'].OutputValue | [0]" --output text --no-cli-pager)
+              [[ "$function_url" == https://* ]]
+              printf 'Lambda Function URL (AWS IAM): %s\n' "$function_url" >> "$GITHUB_STEP_SUMMARY"
+              printf 'lambda_bucket=%s\nlambda_key=%s\n' "$lambda_bucket" "$lambda_key" >> "$GITHUB_OUTPUT"
             fi
           done <<< "$COMPONENTS"
           exit "$result"
@@ -107,7 +152,26 @@ jobs:
   scipt-deploy:
     needs: deploy
     runs-on: ubuntu-latest
-    permissions: {}
+    environment: dev
+    permissions:
+      id-token: write
     steps:
       - name: 後続ジョブの起動を確認
         run: echo "scipt-deploy started"
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
+        if: needs.deploy.outputs.lambda_key != ''
+        with:
+          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          aws-region: ap-south-1
+          allowed-account-ids: "798452926315"
+      - name: リリース済み Lambda の ZIP を S3 内でコピー
+        if: needs.deploy.outputs.lambda_key != ''
+        env:
+          LAMBDA_BUCKET: ${{ needs.deploy.outputs.lambda_bucket }}
+          LAMBDA_KEY: ${{ needs.deploy.outputs.lambda_key }}
+        run: |
+          set -euo pipefail
+          release_key="lambda/releases/${LAMBDA_KEY##*/}"
+          aws s3api copy-object --bucket "$LAMBDA_BUCKET" --key "$release_key" \
+            --copy-source "$LAMBDA_BUCKET/$LAMBDA_KEY" --no-cli-pager
+          printf 'Lambda リリース ZIP: s3://%s/%s\n' "$LAMBDA_BUCKET" "$release_key" >> "$GITHUB_STEP_SUMMARY"
