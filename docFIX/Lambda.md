@@ -9,12 +9,12 @@
 
 ## 既存 Lambda のコード更新
 
-GitHub Actions の `dev` 環境に以下の変数を設定し、リポジトリ内の Lambda 用 IAM ポリシーを `ra-men-role` に反映する。関数の作り直しなどで対象を切り替える場合は、変数とポリシーの `UpdateExistingLambdaCode` の ARN を揃える。
+`Fixdepoy.yaml` の `lambda-deploy` で以下の値を `env` に定義する。関数を切り替える場合は、`FUNCTION_NAME` と `ra-men-role` の Lambda 用 IAM ポリシーにある `UpdateExistingLambdaCode` の ARN を揃える。
 
 | 変数 | 開発環境の値 |
 | --- | --- |
-| `FIXDEPOY_LAMBDA_FUNCTION` | `eiei-mun-lambda-20261206034718` |
-| `FIXDEPOY_LAMBDA_CODE_BUCKET` | `798452926315-ap-south-1-fixdepoy-lambda-code` |
+| `FUNCTION_NAME` | `eiei-mun-lambda-20261206034718` |
+| `CODE_BUCKET` | `798452926315-ap-south-1-fixdepoy-lambda-code` |
 
 1. `main` への push で `Fixsrc/lambda/` に差分があると、`lambda-deploy` が起動する。
 2. ソースを ZIP にして S3 の `lambda/updates/` に保存し、そのオブジェクトのバージョンを指定して既存関数のコードを更新する。アクセス先の Function URL はそのまま使える。
