@@ -6,6 +6,8 @@
     "S3TEST": { "depends_on": [] },
     "EC2": { "depends_on": ["VPC"] },
     "NLB": { "depends_on": ["VPC"] },
-    "ECS": { "depends_on": ["NLB"] }
+    "ECS": { "depends_on": ["NLB"] },
+    "LambdaArtifacts": { "depends_on": [] },
+    "Lambda": { "depends_on": ["LambdaArtifacts"] }
   }
 }
