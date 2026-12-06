@@ -46,7 +46,17 @@ jobs:
           if [[ "$EVENT_NAME" == workflow_dispatch ]]; then
             printf '%s\n' "${MANUAL_COMPONENT:-VPC}" > "$RUNNER_TEMP/fixdepoy-components.txt"
           else
-            python3 .github/scriptFIX/plan-fixdepoy.py "$BEFORE_SHA" "$AFTER_SHA" \
+            before="$BEFORE_SHA"
+            if [[ "$before" == 0000000000000000000000000000000000000000 ]]; then
+              before=$(git hash-object -t tree --stdin </dev/null)
+            fi
+            # Lambda のソース差分はここで判定し、CFN の変更対象と一緒に順序付けする。
+            changed_sources=$(git diff --name-only --no-renames "$before" "$AFTER_SHA" -- Fixsrc/lambda/)
+            extra_components=()
+            if [[ -n "$changed_sources" ]]; then
+              extra_components=(--include Lambda)
+            fi
+            python3 .github/scriptFIX/plan-fixdepoy.py "$before" "$AFTER_SHA" "${extra_components[@]}" \
               > "$RUNNER_TEMP/fixdepoy-components.txt"
           fi
           {

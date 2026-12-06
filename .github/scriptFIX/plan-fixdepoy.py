@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Select changed CloudFormation components and Lambda source in dependency order."""
+"""Select CloudFormation components and order them by dependency."""
 
 import argparse
 import json
@@ -12,10 +12,9 @@ import sys
 
 
 ROOT = Path(".github/workflows/cfnFIX")
-LAMBDA_SOURCE = Path("Fixsrc/lambda")
 
 
-def deployment_order(before: str, after: str) -> list[str]:
+def deployment_order(before: str, after: str, extra: tuple[str, ...] = ()) -> list[str]:
     manifest = ROOT / "dependency.json"
     config = json.loads(manifest.read_text(encoding="utf-8"))
     components = config.get("components") if isinstance(config, dict) else None
@@ -35,6 +34,8 @@ def deployment_order(before: str, after: str) -> list[str]:
         graph[name] = dependencies
         paths[(ROOT / f"{name}.yaml").as_posix()] = name
 
+    if unknown_components := set(extra) - graph.keys():
+        raise ValueError(f"Unknown components: {', '.join(sorted(unknown_components))}")
     ordered = list(TopologicalSorter(graph).static_order())
     if before == "0" * 40:
         before = subprocess.check_output(
@@ -42,16 +43,13 @@ def deployment_order(before: str, after: str) -> list[str]:
         ).decode().strip()
 
     changed = subprocess.check_output(
-        ["git", "diff", "--name-only", "--no-renames", "-z", before, after, "--",
-         ROOT.as_posix(), LAMBDA_SOURCE.as_posix()]
+        ["git", "diff", "--name-only", "--no-renames", "-z", before, after, "--", ROOT.as_posix()]
     ).decode("utf-8").split("\0")
     selected = {paths[path] for path in changed if path in paths}
-    if "Lambda" in graph and any(path.startswith(f"{LAMBDA_SOURCE.as_posix()}/") for path in changed):
-        selected.add("Lambda")
+    selected.update(extra)
     unknown = [
         path for path in changed
-        if path.startswith(f"{ROOT.as_posix()}/")
-        and path != manifest.as_posix() and path not in paths and Path(path).is_file()
+        if path and path != manifest.as_posix() and path not in paths and Path(path).is_file()
     ]
     if unknown:
         raise ValueError(f"Changed paths missing from dependency.json: {', '.join(unknown)}")
@@ -62,9 +60,10 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("before")
     parser.add_argument("after")
+    parser.add_argument("--include", action="append", default=[], help="Include a component selected by the caller")
     args = parser.parse_args()
     try:
-        for component in deployment_order(args.before, args.after):
+        for component in deployment_order(args.before, args.after, tuple(args.include)):
             print(component)
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
         print(f"Fixdepoy plan failed: {error}", file=sys.stderr)
