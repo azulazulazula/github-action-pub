@@ -53,6 +53,15 @@
       ]
     },
     {
+      "Sid": "ReadWriteSharedLambdaZip",
+      "Effect": "Allow",
+      "Action": [
+        "s3:GetObject",
+        "s3:PutObject"
+      ],
+      "Resource": "arn:aws:s3:::798452926315-ap-south-1-fixdepoy-lambda-code/lambda/eiei-mun-lambda.zip"
+    },
+    {
       "Sid": "CreateBoundedLambdaRole",
       "Effect": "Allow",
       "Action": "iam:CreateRole",
