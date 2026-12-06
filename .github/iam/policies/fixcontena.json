@@ -58,6 +58,7 @@
         "elasticloadbalancing:CreateLoadBalancer",
         "elasticloadbalancing:DeleteLoadBalancer",
         "elasticloadbalancing:CreateTargetGroup",
+        "elasticloadbalancing:ModifyTargetGroupAttributes",
         "elasticloadbalancing:DeleteTargetGroup",
         "elasticloadbalancing:CreateListener",
         "elasticloadbalancing:DeleteListener",
