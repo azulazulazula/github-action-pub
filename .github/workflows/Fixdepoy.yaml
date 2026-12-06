@@ -216,12 +216,10 @@ jobs:
           allowed-account-ids: ${{ env.DEPLOY_AWS_ACCOUNT }}
       - name: ZIP を配布して更新成功を待つ
         env:
-          FUNCTION_NAME: ${{ vars.FIXDEPOY_LAMBDA_FUNCTION }}
-          CODE_BUCKET: ${{ vars.FIXDEPOY_LAMBDA_CODE_BUCKET }}
+          FUNCTION_NAME: eiei-mun-lambda-20261206034718
+          CODE_BUCKET: 798452926315-ap-south-1-fixdepoy-lambda-code
         run: |
           set -euo pipefail
-          : "${FUNCTION_NAME:?FIXDEPOY_LAMBDA_FUNCTION を設定してください}"
-          : "${CODE_BUCKET:?FIXDEPOY_LAMBDA_CODE_BUCKET を設定してください}"
           filename="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.zip"
           archive="$RUNNER_TEMP/$filename"
           key="lambda/updates/$filename"
