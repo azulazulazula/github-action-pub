@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Creates a standalone Step Functions state machine for testing source delivery.
+Description: Creates a standalone Step Functions state machine for verifying Fixdepoy change-set application.
 
 Metadata:
   AWSToolsMetrics:
