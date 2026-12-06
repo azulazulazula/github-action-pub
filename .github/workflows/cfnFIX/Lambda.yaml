@@ -1,4 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
+# CloudFormation uses the initial ZIP. Subsequent source updates use the lambda-deploy job.
 Description: Fixdepoy Lambda that loads its deployment ZIP from the same-region S3 bucket.
 
 Metadata:
