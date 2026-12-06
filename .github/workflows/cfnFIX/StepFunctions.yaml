@@ -1,0 +1,50 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Creates a standalone Step Functions state machine for testing source delivery.
+
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+
+Resources:
+  ExecutionRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allows the sample state machine to run its pass-through definition.
+        must:
+          - Limit role assumption to the state machine in this stack.
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: "2012-10-17"
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: states.amazonaws.com
+            Action: sts:AssumeRole
+            Condition:
+              StringEquals:
+                aws:SourceAccount: !Ref AWS::AccountId
+              ArnEquals:
+                aws:SourceArn: !Sub 'arn:${AWS::Partition}:states:${AWS::Region}:${AWS::AccountId}:stateMachine:${AWS::StackName}'
+
+  StateMachine:
+    Type: AWS::StepFunctions::StateMachine
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Provides an initial definition that can run without application resources.
+        must:
+          - Preserve the stack-based name used in the execution role trust policy.
+    Properties:
+      StateMachineName: !Ref AWS::StackName
+      StateMachineType: STANDARD
+      RoleArn: !GetAtt ExecutionRole.Arn
+      Definition:
+        StartAt: Verify
+        States:
+          Verify:
+            Type: Pass
+            End: true
+
+Outputs:
+  StateMachineArn:
+    Value: !Ref StateMachine

@@ -2,9 +2,9 @@ Fixdepoy のワークフローと必須ファイル
 
 ワークフロー
   .github/workflows/Fixdepoy.yaml
-  main への push で cfnFIX または Fixsrc/lambda 配下の変更を検知する。
+  main への push で cfnFIX、Fixsrc/lambda、または Fixsrc/stepfunctions 配下の JSON の変更を検知する。
   deploy は plan の出力を受け取り、変更された CFN テンプレートのチェンジセットを依存順に作成する。
-  lambda-deploy は Lambda ソースに差分がある場合に既存関数のコードを更新する。
+  src-deploy は Lambda のコード更新と Step Functions の定義ファイルの S3 配布を行う。
   dependency.json だけの変更では起動しない。
 
 仕様

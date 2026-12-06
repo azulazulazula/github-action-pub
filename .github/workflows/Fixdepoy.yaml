@@ -7,6 +7,7 @@ on:
       - '.github/workflows/cfnFIX/**'
       - '!.github/workflows/cfnFIX/dependency.json'
       - 'Fixsrc/lambda/**'
+      - 'Fixsrc/stepfunctions/**/*.json'
 
 permissions:
   contents: read
@@ -23,6 +24,7 @@ jobs:
     outputs:
       components: ${{ steps.plan.outputs.components }}
       lambda_changed: ${{ steps.plan.outputs.lambda_changed }}
+      stepfunctions_files: ${{ steps.plan.outputs.stepfunctions_files }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -47,8 +49,12 @@ jobs:
           if [[ -n "$changed_sources" ]]; then
             lambda_changed=true
           fi
+          stepfunctions_files=$(git diff --name-only --diff-filter=AMT --no-renames -z \
+            "$before" "$AFTER_SHA" -- ':(glob)Fixsrc/stepfunctions/**/*.json' \
+            | jq -Rsc 'split("\u0000") | map(select(length > 0)) | select(length > 0)')
           {
             printf 'lambda_changed=%s\n' "$lambda_changed"
+            printf 'stepfunctions_files=%s\n' "$stepfunctions_files"
             printf 'components<<FIXDEPOY_COMPONENTS_END\n'
             cat "$RUNNER_TEMP/fixdepoy-components.txt"
             printf 'FIXDEPOY_COMPONENTS_END\n'
@@ -129,19 +135,21 @@ jobs:
           done <<< "$COMPONENTS"
           exit "$result"
 
-  lambda-deploy:
-    name: 既存 Lambda のコードを更新
+  src-deploy:
+    name: アプリケーションソースを配布
     needs: plan
-    if: needs.plan.outputs.lambda_changed == 'true'
+    if: needs.plan.outputs.lambda_changed == 'true' || needs.plan.outputs.stepfunctions_files != ''
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 10
     concurrency:
-      group: fixdepoy-lambda-source-dev
+      group: fixdepoy-source-dev
       cancel-in-progress: false
     permissions:
       contents: read
       id-token: write
+    env:
+      CODE_BUCKET: 798452926315-ap-south-1-fixdepoy-lambda-code
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -151,10 +159,10 @@ jobs:
           role-to-assume: ${{ env.DEPLOY_AWS_ROLE }}
           aws-region: ${{ env.DEPLOY_AWS_REGION }}
           allowed-account-ids: ${{ env.DEPLOY_AWS_ACCOUNT }}
-      - name: ZIP を配布して更新成功を待つ
+      - name: 既存 Lambda のコードを更新
+        if: needs.plan.outputs.lambda_changed == 'true'
         env:
           FUNCTION_NAME: eiei-mun-lambda-20261206034718
-          CODE_BUCKET: 798452926315-ap-south-1-fixdepoy-lambda-code
         run: |
           set -euo pipefail
           filename="$GITHUB_SHA-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.zip"
@@ -178,3 +186,19 @@ jobs:
             --copy-source "$CODE_BUCKET/$key?versionId=$encoded_version" --no-cli-pager
           printf 'Lambda %s を更新しました。リリース ZIP は s3://%s/%s です。\n' \
             "$FUNCTION_NAME" "$CODE_BUCKET" "$release_key" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Step Functions の定義を S3 に配布
+        if: needs.plan.outputs.stepfunctions_files != ''
+        env:
+          DEFINITION_FILES: ${{ needs.plan.outputs.stepfunctions_files }}
+        run: |
+          set -euo pipefail
+          jq -j '.[] | ., "\u0000"' <<< "$DEFINITION_FILES" |
+            while IFS= read -r -d '' file; do
+              # A state machine definition must be a regular JSON file.
+              [[ -f "$file" && ! -L "$file" ]]
+              key="stepfunctions/$GITHUB_SHA/${file#Fixsrc/stepfunctions/}"
+              aws s3api put-object --bucket "$CODE_BUCKET" --key "$key" --body "$file" \
+                --content-type application/json --no-cli-pager > /dev/null
+              echo "ステートマシンへの反映（echo）: s3://$CODE_BUCKET/$key"
+            done

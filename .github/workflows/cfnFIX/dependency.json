@@ -8,6 +8,7 @@
     "NLB": { "depends_on": ["VPC"] },
     "ECS": { "depends_on": ["NLB"] },
     "LambdaArtifacts": { "depends_on": [] },
-    "Lambda": { "depends_on": ["LambdaArtifacts"] }
+    "Lambda": { "depends_on": ["LambdaArtifacts"] },
+    "StepFunctions": { "depends_on": [] }
   }
 }
