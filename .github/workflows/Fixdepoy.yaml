@@ -72,9 +72,6 @@ jobs:
           aws-region: ${{ env.DEPLOY_AWS_REGION }}
           allowed-account-ids: ${{ env.DEPLOY_AWS_ACCOUNT }}
 
-      - name: AWS 接続を確認
-        run: aws sts get-caller-identity --query Account --output text --no-cli-pager
-
       - name: 依存順にチェンジセットを作成・適用
         timeout-minutes: 120
         env:
