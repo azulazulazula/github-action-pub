@@ -70,7 +70,8 @@ Resources:
       DeploymentController: { Type: ECS }
       DeploymentConfiguration:
         Strategy: BLUE_GREEN
-        BakeTimeInMinutes: 5
+        # This disposable service only needs a short observation window.
+        BakeTimeInMinutes: 1
         MaximumPercent: 200
         MinimumHealthyPercent: 100
         DeploymentCircuitBreaker:
