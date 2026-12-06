@@ -1,0 +1,20 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "StepFunctionsChangeSets",
+      "Effect": "Allow",
+      "Action": [
+        "cloudformation:CreateChangeSet",
+        "cloudformation:DescribeChangeSet"
+      ],
+      "Resource": "arn:aws:cloudformation:ap-south-1:798452926315:stack/eiei-mun-stepfunctions-??????????????/*"
+    },
+    {
+      "Sid": "WriteStepFunctionsDefinitions",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": "arn:aws:s3:::798452926315-ap-south-1-fixdepoy-lambda-code/stepfunctions/*"
+    }
+  ]
+}

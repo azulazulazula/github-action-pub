@@ -1,0 +1,10 @@
+{
+  "StartAt": "Verify",
+  "States": {
+    "Verify": {
+      "Type": "Pass",
+      "Result": { "message": "Hello from Fixdepoy Step Functions" },
+      "End": true
+    }
+  }
+}
