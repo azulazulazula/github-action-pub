@@ -110,13 +110,6 @@ jobs:
                 exit 1
                 ;;
             esac
-            if [[ "$component" == Lambda && "$change_set_type" == CREATE ]]; then
-              if ! aws s3api head-object --bucket "$CODE_BUCKET" \
-                --key lambda/eiei-mun-lambda.zip --no-cli-pager > /dev/null; then
-                echo 'Lambda 初回作成用の ZIP を手動で S3 に配置してください。' >&2
-                exit 1
-              fi
-            fi
             printf 'スタック: %s / チェンジセット: %s (%s)\n' "$stack_name" "$change_set_name" "$change_set_type"
             response=$(cf create-change-set \
               --stack-name "$stack_name" \
@@ -179,39 +172,32 @@ jobs:
           if [[ "$before" == 0000000000000000000000000000000000000000 ]]; then
             before=$(git hash-object -t tree --stdin </dev/null)
           fi
-          lambda_changed=$(git diff --name-only --no-renames "$before" "$AFTER_SHA" -- Fixsrc/lambda/)
-          if [[ -n "$lambda_changed" ]]; then
-            echo 'lambda=true' >> "$GITHUB_OUTPUT"
-          fi
+          git diff --name-only --no-renames "$before" "$AFTER_SHA" \
+            -- Fixsrc/lambda/ > "$RUNNER_TEMP/lambda-files"
           git diff --name-only --diff-filter=AMT --no-renames -z "$before" "$AFTER_SHA" \
             -- ':(glob)Fixsrc/stepfunctions/*.json' > "$RUNNER_TEMP/stepfunctions-files"
-          if [[ -s "$RUNNER_TEMP/stepfunctions-files" ]]; then
-            echo 'stepfunctions=true' >> "$GITHUB_OUTPUT"
+          if [[ -s "$RUNNER_TEMP/lambda-files" || -s "$RUNNER_TEMP/stepfunctions-files" ]]; then
+            echo 'upload=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: aws-actions/configure-aws-credentials@v6.3.0
-        if: steps.sources.outputs.lambda == 'true' || steps.sources.outputs.stepfunctions == 'true'
+        if: steps.sources.outputs.upload == 'true'
         with:
           role-to-assume: ${{ env.DEPLOY_AWS_ROLE }}
           aws-region: ${{ env.DEPLOY_AWS_REGION }}
           allowed-account-ids: ${{ env.DEPLOY_AWS_ACCOUNT }}
-      - name: Lambda ZIP を S3 に配布
-        if: steps.sources.outputs.lambda == 'true'
+      - name: 変更されたソースを S3 に配布
         run: |
           set -euo pipefail
-          archive="$RUNNER_TEMP/eiei-mun-lambda.zip"
-          git cat-file -e HEAD:Fixsrc/lambda/index.py
-          git archive --format=zip --output "$archive" HEAD:Fixsrc/lambda
-          aws s3 cp "$archive" "s3://$CODE_BUCKET/lambda/eiei-mun-lambda.zip" --only-show-errors
-      - name: Step Functions の定義を S3 に配布
-        if: steps.sources.outputs.stepfunctions == 'true'
-        run: |
-          set -euo pipefail
+          echo "S3バージョニングが有効であるため、対応してください"
+          if [[ -s "$RUNNER_TEMP/lambda-files" ]]; then
+            archive="$RUNNER_TEMP/eiei-mun-lambda.zip"
+            git cat-file -e HEAD:Fixsrc/lambda/index.py
+            git archive --format=zip --output "$archive" HEAD:Fixsrc/lambda
+            aws s3 cp "$archive" "s3://$CODE_BUCKET/lambda/eiei-mun-lambda.zip" --only-show-errors
+          fi
           while IFS= read -r -d '' file; do
             [[ -f "$file" && ! -L "$file" ]]
             uri="s3://$CODE_BUCKET/stepfunctions/${file##*/}"
             aws s3 cp "$file" "$uri" --content-type application/json --only-show-errors
             echo "ステートマシンへの反映（echo）: $uri"
           done < "$RUNNER_TEMP/stepfunctions-files"
-      - name: S3 バージョニングの対応を案内
-        if: steps.sources.outputs.lambda == 'true' || steps.sources.outputs.stepfunctions == 'true'
-        run: echo "S3バージョニングが有効であるため、対応してください"

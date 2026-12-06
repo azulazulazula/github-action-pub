@@ -7,11 +7,11 @@
 - Lambda ソースに差分があると、`src-deploy` が `git archive` で `Fixsrc/lambda/` の追跡ファイルを ZIP にまとめる。Lambda の CFN テンプレートだけの変更では ZIP をアップロードしない。
 - ZIP の保存先は `s3://798452926315-ap-south-1-fixdepoy-lambda-code/lambda/eiei-mun-lambda.zip`。従来の `lambda/staging/`、`lambda/updates/`、`lambda/releases/` への分割アップロードと既存関数のコード更新は、今回の配布フローから削除した。
 - Step Functions は `Fixsrc/stepfunctions/` 直下の追加・更新された JSON を同じバケットの `stepfunctions/<ファイル名>` に配置し、反映先をログに表示する。削除された JSON の S3 オブジェクトは残る。
-- アップロードが成功すると「S3バージョニングが有効であるため、対応してください」とログに表示する。配布対象がなければ `src-deploy` の AWS 接続を省く。
+- `src-deploy` の配布ステップでは「S3バージョニングが有効であるため、対応してください」と表示してから、Lambda、Step Functions の順に該当するファイルを配布する。配布対象がなければ AWS 接続を省く。
 
 ## CFN が参照する場所
 
-`.github/workflows/cfnFIX/Lambda.yaml` の `Resources.Function.Properties.Code` を変更した。バケットは既存の `${AWS::AccountId}-${AWS::Region}-fixdepoy-lambda-code`、`S3Key` は `lambda/eiei-mun-lambda.zip`。Lambda の CREATE 時は `deploy` がこのキーにアクセスできることを確認してからチェンジセットを作成・適用する。
+`.github/workflows/cfnFIX/Lambda.yaml` の `Resources.Function.Properties.Code` を変更した。バケットは既存の `${AWS::AccountId}-${AWS::Region}-fixdepoy-lambda-code`、`S3Key` は `lambda/eiei-mun-lambda.zip`。Lambda の初回作成時は、CFN がこのキーにある ZIP を使う。
 
 ## IAM がどう変わったか
 
@@ -20,7 +20,7 @@
 | アクション | 用途 |
 | --- | --- |
 | `s3:PutObject` | `src-deploy` がソース変更後の ZIP を配置する |
-| `s3:GetObject` | CREATE 前の ZIP 確認と Lambda の CFN 適用時の読み込みに使う |
+| `s3:GetObject` | Lambda の CFN 適用時に ZIP を読み込む |
 
 対象 ARN は `arn:aws:s3:::798452926315-ap-south-1-fixdepoy-lambda-code/lambda/eiei-mun-lambda.zip`。Step Functions の `stepfunctions/*` への書き込みは既存の許可を使う。この変更をマージすると Lambda テンプレートの差分で Fixdepoy が起動するため、マージ前に IAM を反映する。
 
@@ -36,7 +36,7 @@ git archive --format=zip --output="$archive" HEAD:Fixsrc/lambda
 aws s3 cp "$archive" s3://798452926315-ap-south-1-fixdepoy-lambda-code/lambda/eiei-mun-lambda.zip
 ```
 
-ZIP が存在しないか権限不足で読み取れない場合は、Lambda のチェンジセットを作る前に停止する。キーと権限を確認してから失敗ジョブを再実行する。
+ZIP が存在しないか権限不足で読み取れない場合は、Lambda の作成に失敗する。キーと権限を確認し、スタックの状態を確認してから再実行する。
 
 ## ２回目以降の確認方法
 
