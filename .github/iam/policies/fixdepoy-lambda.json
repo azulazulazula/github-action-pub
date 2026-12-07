@@ -57,6 +57,7 @@
       "Effect": "Allow",
       "Action": [
         "s3:GetObject",
+        "s3:GetObjectVersion",
         "s3:PutObject"
       ],
       "Resource": "arn:aws:s3:::798452926315-ap-south-1-fixdepoy-lambda-code/lambda/eiei-mun-lambda.zip"
@@ -135,7 +136,10 @@
       "Sid": "UpdateExistingLambdaCode",
       "Effect": "Allow",
       "Action": "lambda:UpdateFunctionCode",
-      "Resource": "arn:aws:lambda:ap-south-1:798452926315:function:eiei-mun-lambda-20261206034718"
+      "Resource": [
+        "arn:aws:lambda:ap-south-1:798452926315:function:eiei-mun-lambda-20261206034718",
+        "arn:aws:lambda:ap-south-1:798452926315:function:eiei-mun-lambda"
+      ]
     },
     {
       "Sid": "ManageLambdaLogGroup",

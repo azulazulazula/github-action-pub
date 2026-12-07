@@ -1,5 +1,7 @@
 # Fixdepoy の ZIP アップロード設定修正
 
+この文書は S3 配布を共通化した時点の記録です。現在の自動反映と権限は [src-deployフロー.md](src-deployフロー.md) を参照してください。初回 ZIP の手動配置と S3 キーは引き続き使います。
+
 ## 何を変えたか
 
 - `.github/workflows/Fixdepoy.yaml` の `plan` は CFN の順序判定を担当する。Lambda と Step Functions のソース差分は `src-deploy` で調べる。

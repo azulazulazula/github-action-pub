@@ -147,7 +147,7 @@ jobs:
           done <<< "$COMPONENTS"
 
   src-deploy:
-    name: アプリケーションソースを S3 に配布
+    name: アプリケーションソースを配布・反映
     needs: [plan, deploy]
     if: ${{ !cancelled() && needs.plan.result == 'success' && (needs.deploy.result == 'success' || needs.deploy.result == 'skipped') }}
     runs-on: ubuntu-latest
@@ -184,19 +184,46 @@ jobs:
           role-to-assume: ${{ env.DEPLOY_AWS_ROLE }}
           aws-region: ${{ env.DEPLOY_AWS_REGION }}
           allowed-account-ids: ${{ env.DEPLOY_AWS_ACCOUNT }}
-      - name: 変更されたソースを S3 に配布
+      - name: S3 に保存したバージョンを AWS に反映
+        if: steps.sources.outputs.upload == 'true'
         run: |
           set -euo pipefail
-          echo "S3バージョニングが有効であるため、対応してください"
+          upload() {
+            local key=$1 file=$2 content_type=$3 version
+            version=$(aws s3api put-object --bucket "$CODE_BUCKET" --key "$key" \
+              --body "$file" --content-type "$content_type" --query VersionId --output text) || return
+            if [[ -z "$version" || "$version" == None || "$version" == null ]]; then
+              echo "S3 バージョン ID を取得できません: $key" >&2
+              return 1
+            fi
+            printf '%s\n' "$version"
+          }
           if [[ -s "$RUNNER_TEMP/lambda-files" ]]; then
             archive="$RUNNER_TEMP/eiei-mun-lambda.zip"
             git cat-file -e HEAD:Fixsrc/lambda/index.py
             git archive --format=zip --output "$archive" HEAD:Fixsrc/lambda
-            aws s3 cp "$archive" "s3://$CODE_BUCKET/lambda/eiei-mun-lambda.zip" --only-show-errors
+            key=lambda/eiei-mun-lambda.zip
+            version=$(upload "$key" "$archive" application/zip)
+            aws lambda update-function-code --function-name eiei-mun-lambda \
+              --s3-bucket "$CODE_BUCKET" --s3-key "$key" --s3-object-version "$version" \
+              --query LastUpdateStatus --output text
+            aws lambda wait function-updated-v2 --function-name eiei-mun-lambda
+            printf 'Lambda: `s3://%s/%s` (VersionId: `%s`)\n' "$CODE_BUCKET" "$key" "$version" >> "$GITHUB_STEP_SUMMARY"
           fi
           while IFS= read -r -d '' file; do
             [[ -f "$file" && ! -L "$file" ]]
-            uri="s3://$CODE_BUCKET/stepfunctions/${file##*/}"
-            aws s3 cp "$file" "$uri" --content-type application/json --only-show-errors
-            echo "ステートマシンへの反映（echo）: $uri"
+            filename="${file##*/}"
+            if [[ ! "$filename" =~ ^(eiei-mun-[a-z0-9-]+)\.asl\.json$ ]]; then
+              echo "Step Functions のファイル名は <ステートマシン名>.asl.json にしてください: $file" >&2
+              exit 1
+            fi
+            arn="arn:aws:states:$DEPLOY_AWS_REGION:$DEPLOY_AWS_ACCOUNT:stateMachine:${BASH_REMATCH[1]}"
+            key="stepfunctions/$filename"
+            version=$(upload "$key" "$file" application/json)
+            definition="$RUNNER_TEMP/state-machine.asl.json"
+            aws s3api get-object --bucket "$CODE_BUCKET" --key "$key" \
+              --version-id "$version" "$definition" > /dev/null
+            aws stepfunctions update-state-machine --state-machine-arn "$arn" \
+              --definition "file://$definition" --output json
+            printf 'Step Functions: `s3://%s/%s` (VersionId: `%s`)\n' "$CODE_BUCKET" "$key" "$version" >> "$GITHUB_STEP_SUMMARY"
           done < "$RUNNER_TEMP/stepfunctions-files"

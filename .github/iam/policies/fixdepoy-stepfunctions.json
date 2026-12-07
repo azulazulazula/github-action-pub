@@ -62,6 +62,18 @@
       }
     },
     {
+      "Sid": "UpdateFixdepoyStateMachineDefinition",
+      "Effect": "Allow",
+      "Action": "states:UpdateStateMachine",
+      "Resource": "arn:aws:states:ap-south-1:798452926315:stateMachine:eiei-mun-stepfunctions"
+    },
+    {
+      "Sid": "ReadStepFunctionsDefinitionVersion",
+      "Effect": "Allow",
+      "Action": "s3:GetObjectVersion",
+      "Resource": "arn:aws:s3:::798452926315-ap-south-1-fixdepoy-lambda-code/stepfunctions/eiei-mun-stepfunctions.asl.json"
+    },
+    {
       "Sid": "WriteStepFunctionsDefinitions",
       "Effect": "Allow",
       "Action": "s3:PutObject",
