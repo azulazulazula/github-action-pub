@@ -26,6 +26,21 @@ flowchart TD
 
 Lambda はワークフローの `git archive` で ZIP にする。Step Functions は `<ステートマシン名>.asl.json` の名前で置き、追加・更新された定義を反映する。反映は `main` への push で起動する。S3 への手動アップロードは、Lambda の初回作成に必要な ZIP を置く用途に使う。
 
+## パスの変更
+
+`Fixdepoy.yaml` の先頭にある `env` で設定する。ディレクトリとプレフィックスの末尾に `/` は付けない。
+
+| 変数 | 初期値 |
+| --- | --- |
+| `LAMBDA_SOURCE_DIR` | `Fixsrc/lambda` |
+| `LAMBDA_S3_KEY` | `lambda/eiei-mun-lambda.zip` |
+| `STEPFUNCTIONS_SOURCE_DIR` | `Fixsrc/stepfunctions` |
+| `STEPFUNCTIONS_S3_PREFIX` | `stepfunctions` |
+| `CODE_BUCKET` | `798452926315-ap-south-1-fixdepoy-lambda-code` |
+
+- `Fixsrc/` の下でソースを移す場合は、対応するディレクトリ変数を変更する。`Fixsrc/` の外に移す場合は、`on.push.paths` にも新しいパスを追加する。
+- バケットや S3 キーを変更する場合は、IAM ポリシーの対象 ARN を揃える。Lambda の初回作成でも新しい場所を使う場合は、`Lambda.yaml` の `Code.S3Bucket` と `Code.S3Key` および初回 ZIP の配置先も揃える。
+
 ## バージョニング付き S3 と IAM
 
 - CFN は `.github/workflows/cfnFIX/LambdaArtifacts.yaml`。非公開・暗号化・保持が設定された共用バケットの `VersioningConfiguration.Status` を `Enabled` とする。AWS で使うスタック名は `eiei-mun-lambda-artifacts`。

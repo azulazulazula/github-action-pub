@@ -6,8 +6,7 @@ on:
     paths:
       - '.github/workflows/cfnFIX/**'
       - '!.github/workflows/cfnFIX/dependency.json'
-      - 'Fixsrc/lambda/**'
-      - 'Fixsrc/stepfunctions/*.json'
+      - 'Fixsrc/**'
 
 concurrency:
   group: fixdepoy-dev
@@ -21,6 +20,10 @@ env:
   DEPLOY_AWS_REGION: ap-south-1
   DEPLOY_AWS_ACCOUNT: "798452926315"
   CODE_BUCKET: 798452926315-ap-south-1-fixdepoy-lambda-code
+  LAMBDA_SOURCE_DIR: Fixsrc/lambda
+  LAMBDA_S3_KEY: lambda/eiei-mun-lambda.zip
+  STEPFUNCTIONS_SOURCE_DIR: Fixsrc/stepfunctions
+  STEPFUNCTIONS_S3_PREFIX: stepfunctions
 
 jobs:
   plan:
@@ -172,9 +175,9 @@ jobs:
             before=$(git hash-object -t tree --stdin </dev/null)
           fi
           git diff --name-only --no-renames "$before" "$AFTER_SHA" \
-            -- Fixsrc/lambda/ > "$RUNNER_TEMP/lambda-files"
+            -- ":(literal)$LAMBDA_SOURCE_DIR/" > "$RUNNER_TEMP/lambda-files"
           git diff --name-only --diff-filter=AMT --no-renames -z "$before" "$AFTER_SHA" \
-            -- ':(glob)Fixsrc/stepfunctions/*.json' > "$RUNNER_TEMP/stepfunctions-files"
+            -- ":(glob)$STEPFUNCTIONS_SOURCE_DIR/*.json" > "$RUNNER_TEMP/stepfunctions-files"
           if [[ -s "$RUNNER_TEMP/lambda-files" || -s "$RUNNER_TEMP/stepfunctions-files" ]]; then
             echo 'upload=true' >> "$GITHUB_OUTPUT"
           fi
@@ -200,15 +203,14 @@ jobs:
           }
           if [[ -s "$RUNNER_TEMP/lambda-files" ]]; then
             archive="$RUNNER_TEMP/eiei-mun-lambda.zip"
-            git cat-file -e HEAD:Fixsrc/lambda/index.py
-            git archive --format=zip --output "$archive" HEAD:Fixsrc/lambda
-            key=lambda/eiei-mun-lambda.zip
-            version=$(upload "$key" "$archive" application/zip)
+            git cat-file -e "HEAD:$LAMBDA_SOURCE_DIR/index.py"
+            git archive --format=zip --output "$archive" "HEAD:$LAMBDA_SOURCE_DIR"
+            version=$(upload "$LAMBDA_S3_KEY" "$archive" application/zip)
             aws lambda update-function-code --function-name eiei-mun-lambda \
-              --s3-bucket "$CODE_BUCKET" --s3-key "$key" --s3-object-version "$version" \
+              --s3-bucket "$CODE_BUCKET" --s3-key "$LAMBDA_S3_KEY" --s3-object-version "$version" \
               --query LastUpdateStatus --output text
             aws lambda wait function-updated-v2 --function-name eiei-mun-lambda
-            printf 'Lambda: `s3://%s/%s` (VersionId: `%s`)\n' "$CODE_BUCKET" "$key" "$version" >> "$GITHUB_STEP_SUMMARY"
+            printf 'Lambda: `s3://%s/%s` (VersionId: `%s`)\n' "$CODE_BUCKET" "$LAMBDA_S3_KEY" "$version" >> "$GITHUB_STEP_SUMMARY"
           fi
           while IFS= read -r -d '' file; do
             [[ -f "$file" && ! -L "$file" ]]
@@ -218,7 +220,7 @@ jobs:
               exit 1
             fi
             arn="arn:aws:states:$DEPLOY_AWS_REGION:$DEPLOY_AWS_ACCOUNT:stateMachine:${BASH_REMATCH[1]}"
-            key="stepfunctions/$filename"
+            key="$STEPFUNCTIONS_S3_PREFIX/$filename"
             version=$(upload "$key" "$file" application/json)
             definition="$RUNNER_TEMP/state-machine.asl.json"
             aws s3api get-object --bucket "$CODE_BUCKET" --key "$key" \
