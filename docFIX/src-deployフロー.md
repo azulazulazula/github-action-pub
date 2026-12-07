@@ -22,9 +22,9 @@ flowchart TD
 | 対象 | Git の配置先 | S3 キー | AWS の反映先 |
 | --- | --- | --- | --- |
 | Lambda | `Fixsrc/lambda/index.py` と同じディレクトリの追跡ファイル | `lambda/eiei-mun-lambda.zip` | 関数 `eiei-mun-lambda` |
-| Step Functions | `Fixsrc/stepfunctions/eiei-mun-stepfunctions.asl.json` | `stepfunctions/eiei-mun-stepfunctions.asl.json` | ステートマシン `eiei-mun-stepfunctions` |
+| Step Functions | `Fixsrc/stepfunctions/<ファイル名>.json` | `stepfunctions/<ファイル名>.json` | `STEPFUNCTIONS_STATE_MACHINE` で指定したステートマシン |
 
-Lambda はワークフローの `git archive` で ZIP にする。Step Functions は `<ステートマシン名>.asl.json` の名前で置き、追加・更新された定義を反映する。反映は `main` への push で起動する。Lambda の初回作成で使う手動 ZIP のサイズ、構成、配置条件は [初回 ZIP の制限](zipアップロード設定修正.md#参考情報--初回-zip-の制限) を参照する。
+Lambda はワークフローの `git archive` で ZIP にする。Step Functions の定義名は運用で決める。指定ディレクトリ直下で追加・更新された JSON を１件だけ反映できる。２件以上に差分があると、同じステートマシンに複数の定義が適用されるのを防ぐため、アップロード前に停止する。反映は `main` への push で起動する。Lambda の初回作成で使う手動 ZIP のサイズ、構成、配置条件は [初回 ZIP の制限](zipアップロード設定修正.md#参考情報--初回-zip-の制限) を参照する。
 
 ## パスの変更
 
@@ -36,6 +36,7 @@ Lambda はワークフローの `git archive` で ZIP にする。Step Functions
 | `LAMBDA_S3_KEY` | `lambda/eiei-mun-lambda.zip` |
 | `STEPFUNCTIONS_SOURCE_DIR` | `Fixsrc/stepfunctions` |
 | `STEPFUNCTIONS_S3_PREFIX` | `stepfunctions` |
+| `STEPFUNCTIONS_STATE_MACHINE` | `eiei-mun-stepfunctions` |
 | `CODE_BUCKET` | `798452926315-ap-south-1-fixdepoy-lambda-code` |
 
 - `Fixsrc/` の下でソースを移す場合は、対応するディレクトリ変数を変更する。`Fixsrc/` の外に移す場合は、`on.push.paths` にも新しいパスを追加する。
@@ -46,7 +47,7 @@ Lambda はワークフローの `git archive` で ZIP にする。Step Functions
 - CFN は `.github/workflows/cfnFIX/LambdaArtifacts.yaml`。非公開・暗号化・保持が設定された共用バケットの `VersioningConfiguration.Status` を `Enabled` とする。AWS で使うスタック名は `eiei-mun-lambda-artifacts`。
 - VersionId の取得に失敗したら、対象のサービス更新へ進まない。更新に失敗した場合もアップロード済みの版は S3 に残る。Lambda の更新は `function-updated-v2` で成功を待つ。
 - `ra-men-role` の `EieiMunFixdepoyLambda` に、共通 ZIP の `s3:GetObjectVersion` と固定名関数の `lambda:UpdateFunctionCode` を追加する。
-- `EieiMunFixdepoyStepFunctions` に、定義 JSON の `s3:GetObjectVersion` と対象ステートマシンの `states:UpdateStateMachine` を追加する。現行 AWS 環境では同じ管理ポリシーにある `fixdepoy-cfn.json` の権限も維持する。
+- `EieiMunFixdepoyStepFunctions` は、`stepfunctions/*.json` の `s3:GetObjectVersion` と対象ステートマシンの `states:UpdateStateMachine` を許可する。現行 AWS 環境では同じ管理ポリシーにある `fixdepoy-cfn.json` の権限も維持する。
 - AWS で既存関数・ステートマシンを作成し、IAM を反映してからソース変更をマージする。AWS への反映確認では、Actions サマリーに出る S3 VersionId と反映先を照合する。
 
 ## 参考情報 — 同じ S3 キーに再アップロードした場合
