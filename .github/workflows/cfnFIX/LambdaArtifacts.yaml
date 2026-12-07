@@ -1,5 +1,5 @@
 AWSTemplateFormatVersion: "2010-09-09"
-Description: Private S3 bucket for Fixdepoy Lambda deployment packages and successful release copies.
+Description: Private versioned S3 bucket for Fixdepoy Lambda ZIPs and Step Functions definitions.
 
 Metadata:
   AWSToolsMetrics:
@@ -12,9 +12,10 @@ Resources:
     UpdateReplacePolicy: Retain
     Metadata:
       com.aws.cloudformation.Context:
-        why: Stores stack-specific source ZIPs and the successful-release copies.
+        why: Stores Lambda ZIPs and Step Functions definitions for deployments pinned to an object version.
         must:
           - Keep the bucket outside scheduled stack deletion.
+          - Keep S3 Versioning enabled so source deployments receive an object version ID.
     Properties:
       BucketName: !Sub '${AWS::AccountId}-${AWS::Region}-fixdepoy-lambda-code'
       VersioningConfiguration:
