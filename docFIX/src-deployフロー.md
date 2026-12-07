@@ -24,7 +24,7 @@ flowchart TD
 | Lambda | `Fixsrc/lambda/index.py` と同じディレクトリの追跡ファイル | `lambda/eiei-mun-lambda.zip` | 関数 `eiei-mun-lambda` |
 | Step Functions | `Fixsrc/stepfunctions/eiei-mun-stepfunctions.asl.json` | `stepfunctions/eiei-mun-stepfunctions.asl.json` | ステートマシン `eiei-mun-stepfunctions` |
 
-Lambda はワークフローの `git archive` で ZIP にする。Step Functions は `<ステートマシン名>.asl.json` の名前で置き、追加・更新された定義を反映する。反映は `main` への push で起動する。S3 への手動アップロードは、Lambda の初回作成に必要な ZIP を置く用途に使う。
+Lambda はワークフローの `git archive` で ZIP にする。Step Functions は `<ステートマシン名>.asl.json` の名前で置き、追加・更新された定義を反映する。反映は `main` への push で起動する。Lambda の初回作成で使う手動 ZIP のサイズ、構成、配置条件は [初回 ZIP の制限](zipアップロード設定修正.md#参考情報--初回-zip-の制限) を参照する。
 
 ## パスの変更
 

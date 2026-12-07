@@ -40,6 +40,17 @@ aws s3 cp "$archive" s3://798452926315-ap-south-1-fixdepoy-lambda-code/lambda/ei
 
 ZIP が存在しないか権限不足で読み取れない場合は、Lambda の作成に失敗する。キーと権限を確認し、スタックの状態を確認してから再実行する。
 
+### 参考情報 — 初回 ZIP の制限
+
+| 項目 | 現行構成での条件 |
+| --- | --- |
+| ZIP の中身 | `index.py` を ZIP の直下に置き、`handler` 関数を用意する。`Fixsrc/lambda/` ディレクトリごと包むと `index.handler` を読み込めない。外部ライブラリを使う場合は、Python 3.13 と Lambda の実行環境に対応した依存ファイルも同梱する。 |
+| サイズ | ZIP を展開したサイズは、レイヤーやカスタムランタイムも含めて **250 MB 以下**。直接アップロード時の圧縮済み **50 MB** 上限は、今回の S3 経由の配布には適用されない。 |
+| S3 と権限 | Lambda と同じリージョン（`ap-south-1`）のバケットに配置する。現行キーは `lambda/eiei-mun-lambda.zip`。CFN の実行に使うロールに、このキーへの `s3:GetObject` が必要。 |
+| 初回作成時の版 | `Lambda.yaml` は `S3ObjectVersion` を指定していないので、CFN の適用時点の最新版を使用する。初回作成が完了するまでは同じキーへの再アップロードを待つ。作成後のソース配布では Fixdepoy が今回の `VersionId` を指定する。 |
+
+AWS 公式資料の [Lambda のクォータ](https://docs.aws.amazon.com/lambda/latest/dg/gettingstarted-limits.html)、[Python の ZIP パッケージ](https://docs.aws.amazon.com/lambda/latest/dg/python-package.html)、[CFN の Lambda Code プロパティ](https://docs.aws.amazon.com/AWSCloudFormation/latest/TemplateReference/aws-properties-lambda-function-code.html) を参照。
+
 ## ２回目以降の確認方法
 
 1. `Fixsrc/lambda/index.py` の応答メッセージを変えて `main` に入れる。同じキーに新しい ZIP が置かれ、手動で置いた ZIP は S3 の旧バージョンとして残る。S3 の「バージョンを表示」で確認できる。
