@@ -209,7 +209,6 @@ jobs:
           fi
           if [[ -s "$RUNNER_TEMP/lambda-files" ]]; then
             archive="$RUNNER_TEMP/eiei-mun-lambda.zip"
-            git cat-file -e "HEAD:$LAMBDA_SOURCE_DIR/index.py"
             git archive --format=zip --output "$archive" "HEAD:$LAMBDA_SOURCE_DIR"
             version=$(upload "$LAMBDA_S3_KEY" "$archive" application/zip)
             aws lambda update-function-code --function-name eiei-mun-lambda \

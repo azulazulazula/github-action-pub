@@ -40,7 +40,7 @@ Lambda はワークフローの `git archive` で ZIP にする。Step Functions
 | `CODE_BUCKET` | `798452926315-ap-south-1-fixdepoy-lambda-code` |
 
 - `Fixsrc/` の下でソースを移す場合は、対応するディレクトリ変数を変更する。`Fixsrc/` の外に移す場合は、`on.push.paths` にも新しいパスを追加する。
-- `LAMBDA_SOURCE_DIR` の直下には `index.py` を置く。`STEPFUNCTIONS_SOURCE_DIR` では直下の `.json` が対象で、ファイル名は運用で決める。
+- Lambda の Python ファイルは、関数に設定したハンドラー名に合わせる。現行のハンドラーは `index.handler` なので、`LAMBDA_SOURCE_DIR` の直下に `index.py` を置く。配布処理ではファイル名を検査しない。`STEPFUNCTIONS_SOURCE_DIR` では直下の `.json` が対象で、ファイル名は運用で決める。
 - バケットや S3 キーを変更する場合は、IAM ポリシーの対象 ARN を揃える。Lambda の初回作成でも新しい場所を使う場合は、`Lambda.yaml` の `Code.S3Bucket` と `Code.S3Key` および初回 ZIP の配置先も揃える。
 - Step Functions の反映先を変える場合は、`STEPFUNCTIONS_STATE_MACHINE` と IAM の `states:UpdateStateMachine` が許可するステートマシン ARN を揃える。
 
