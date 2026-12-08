@@ -1,0 +1,14 @@
+{
+  "Version": "2012-10-17",
+  "Statement": [
+    {
+      "Sid": "WriteWorkflowJobLogs",
+      "Effect": "Allow",
+      "Action": "s3:PutObject",
+      "Resource": [
+        "arn:aws:s3:::eiei-mun-s3-prototype-test-798452926315-ap-south-1/job-logs/*/A-name.log",
+        "arn:aws:s3:::eiei-mun-s3-prototype-test-798452926315-ap-south-1/job-logs/*/B-name.log"
+      ]
+    }
+  ]
+}
