@@ -1,0 +1,62 @@
+name: Copy job logs to S3
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  a:
+    name: A
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Job A completed" > A-name.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: job-log-a
+          path: A-name.log
+          if-no-files-found: error
+
+  b:
+    name: B
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "Job B completed" > B-name.log
+      - uses: actions/upload-artifact@v7
+        with:
+          name: job-log-b
+          path: B-name.log
+          if-no-files-found: error
+
+  c:
+    name: C
+    needs: [a, b]
+    runs-on: ubuntu-latest
+    environment: dev
+    permissions:
+      id-token: write
+    env:
+      LOG_BUCKET: eiei-mun-s3-prototype-test-798452926315-ap-south-1
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: job-log-*
+          path: logs
+          merge-multiple: true
+
+      - name: AWS に OIDC で接続
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          aws-region: ap-south-1
+          allowed-account-ids: "798452926315"
+
+      - name: ログを S3 にコピー
+        run: |
+          set -euo pipefail
+          test -f logs/A-name.log
+          test -f logs/B-name.log
+          dest="s3://$LOG_BUCKET/job-logs/$GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+          aws s3 cp logs/A-name.log "$dest/A-name.log" --only-show-errors
+          aws s3 cp logs/B-name.log "$dest/B-name.log" --only-show-errors
+          printf 'S3: %s\n' "$dest/" >> "$GITHUB_STEP_SUMMARY"
