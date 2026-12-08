@@ -1,4 +1,5 @@
 {
+  "Comment": "Fixdepoy S3 copy-only verification",
   "StartAt": "Verify",
   "States": {
     "Verify": {
