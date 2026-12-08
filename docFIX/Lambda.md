@@ -8,4 +8,4 @@
 
 ## Lambda ソースの配布
 
-`Fixsrc/lambda/` に変更があれば、`src-deploy` がソースを ZIP にして同じ S3 キーに配置し、その VersionId を指定して固定名の既存関数を更新する。CFN が対象なら適用完了後、ソースだけが対象なら計画後に反映する。初回の手動手順と S3 の参照先は [zipアップロード設定修正.md](zipアップロード設定修正.md)、配布と更新の手順は [src-deployフロー.md](src-deployフロー.md) を参照。
+`Fixsrc/lambda/` に変更があれば、`src-deploy` がソースを ZIP にして同じ S3 キーに配置する。CFN が対象なら適用完了後、ソースだけが対象なら計画後に配布する。VersionId を使った既存関数への反映はコメントアウトしている。初回の手動手順と S3 の参照先は [zipアップロード設定修正.md](zipアップロード設定修正.md)、配布の手順は [src-deployフロー.md](src-deployフロー.md) を参照。
