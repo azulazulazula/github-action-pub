@@ -71,7 +71,7 @@
       "Sid": "ReadStepFunctionsDefinitionVersion",
       "Effect": "Allow",
       "Action": "s3:GetObjectVersion",
-      "Resource": "arn:aws:s3:::798452926315-ap-south-1-fixdepoy-lambda-code/stepfunctions/*.json"
+      "Resource": "arn:aws:s3:::798452926315-ap-south-1-fixdepoy-lambda-code/stepfunctions/eiei-mun-stepfunctions.asl.json"
     },
     {
       "Sid": "WriteStepFunctionsDefinitions",

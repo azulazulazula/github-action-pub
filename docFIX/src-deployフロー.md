@@ -51,7 +51,7 @@ Lambda はワークフローの `git archive` で ZIP にする。Step Functions
 - CFN は `.github/workflows/cfnFIX/LambdaArtifacts.yaml`。非公開・暗号化・保持が設定された共用バケットの `VersioningConfiguration.Status` を `Enabled` とする。AWS で使うスタック名は `eiei-mun-lambda-artifacts`。
 - VersionId の取得に失敗したら、対象のサービス更新へ進まない。更新に失敗した場合もアップロード済みの版は S3 に残る。Lambda の更新は `function-updated-v2` で成功を待つ。
 - `ra-men-role` の `EieiMunFixdepoyLambda` に、共通 ZIP の `s3:GetObjectVersion` と固定名関数の `lambda:UpdateFunctionCode` を追加する。
-- `EieiMunFixdepoyStepFunctions` は、`stepfunctions/*.json` の `s3:GetObjectVersion` と対象ステートマシンの `states:UpdateStateMachine` を許可する。現行 AWS 環境では同じ管理ポリシーにある `fixdepoy-cfn.json` の権限も維持する。
+- 定義の自動反映を再開する場合は、`EieiMunFixdepoyStepFunctions` の `s3:GetObjectVersion` を実際に使う JSON のキーに合わせる。対象ステートマシンの `states:UpdateStateMachine` と、同じ管理ポリシーにある `fixdepoy-cfn.json` の権限も維持する。S3 コピーには既存の `s3:PutObject` を使う。
 - AWS で既存関数・ステートマシンを作成し、IAM を反映してからソース変更をマージする。AWS への反映確認では、Actions サマリーに出る S3 VersionId と反映先を照合する。
 
 ## 参考情報 — 同じ S3 キーに再アップロードした場合
