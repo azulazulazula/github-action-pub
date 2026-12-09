@@ -1,0 +1,10 @@
+name: FIxDlySTG
+
+on:
+  workflow_call:
+
+jobs:
+  echo:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "STG"
