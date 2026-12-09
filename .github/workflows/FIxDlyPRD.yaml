@@ -1,10 +1,20 @@
 name: FIxDlyPRD
+run-name: "FIxDlyPRD after STG #${{ github.event.workflow_run.id }}"
 
 on:
-  workflow_call:
+  workflow_run:
+    workflows: [FIxDlySTG]
+    types: [completed]
+
+permissions: {}
 
 jobs:
   echo:
+    name: PRD
+    # An STG run skipped after a failed DEV must not promote to PRD.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.display_title, 'FIxDlySTG after DEV #')
     runs-on: ubuntu-latest
     steps:
       - run: echo "PRD"
