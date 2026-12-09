@@ -1,0 +1,23 @@
+name: FIxDlyDEV
+
+on:
+  pull_request:
+
+permissions: {}
+
+jobs:
+  dev:
+    name: DEV
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "DEV"
+
+  stg:
+    name: STG
+    needs: dev
+    uses: ./.github/workflows/FIxDlySTG.yaml
+
+  prd:
+    name: PRD
+    needs: stg
+    uses: ./.github/workflows/FIxDlyPRD.yaml
