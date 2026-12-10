@@ -1,6 +1,8 @@
 name: FIxDlySTG
 run-name: >-
-  ${{ github.event.workflow_run.conclusion == 'success' && format('FIxDlySTG after DEV #{0}', github.event.workflow_run.id) || 'FIxDlySTG skipped' }}
+  ${{ github.event.workflow_run.conclusion == 'success' &&
+  startsWith(github.event.workflow_run.display_title, 'FIxDlyDEV merged PR #') &&
+  format('FIxDlySTG after DEV #{0}', github.event.workflow_run.id) || 'FIxDlySTG skipped' }}
 
 on:
   workflow_run:
@@ -12,7 +14,10 @@ permissions: {}
 jobs:
   echo:
     name: STG
-    if: github.event.workflow_run.conclusion == 'success'
+    # A PR closed without merging may leave a successful DEV run with a skipped job.
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      startsWith(github.event.workflow_run.display_title, 'FIxDlyDEV merged PR #')
     runs-on: ubuntu-latest
     steps:
       - run: echo "STG"

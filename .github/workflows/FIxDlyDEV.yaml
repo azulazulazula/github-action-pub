@@ -1,13 +1,17 @@
 name: FIxDlyDEV
+run-name: >-
+  ${{ github.event.pull_request.merged && format('FIxDlyDEV merged PR #{0}', github.event.pull_request.number) || 'FIxDlyDEV skipped' }}
 
 on:
   pull_request:
+    types: [closed]
 
 permissions: {}
 
 jobs:
   dev:
     name: DEV
+    if: github.event.pull_request.merged == true
     runs-on: ubuntu-latest
     steps:
       - run: echo "DEV"
