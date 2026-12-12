@@ -197,7 +197,13 @@ task_list=$(aws ecs list-tasks --cluster "$cluster" --service-name "$service" \
   --desired-status RUNNING --query taskArns --output text)
 read -r -a tasks <<< "$task_list"
 [[ "${#tasks[@]}" -eq 1 && "${tasks[0]}" == arn:* ]]
-running_digest=$(aws ecs describe-tasks --cluster "$cluster" --tasks "${tasks[@]}" \
-  --query "tasks[0].containers[?name=='web'].imageDigest | [0]" --output text)
+task_details=$(aws ecs describe-tasks --cluster "$cluster" --tasks "${tasks[@]}" \
+  --query "tasks[0].[taskDefinitionArn, (containers[?name=='web'].imageDigest | [0])]" --output text)
+read -r task_definition_arn running_digest <<< "$task_details"
+[[ "$task_definition_arn" == arn:* ]]
 [[ "$running_digest" == "${FIXCONTENA_GREEN_IMAGE##*@}" ]]
 printf 'Green image digest: %s\n' "$running_digest" | tee -a "$GITHUB_STEP_SUMMARY"
+aws ecs describe-task-definition --task-definition "$task_definition_arn" \
+  --query taskDefinition --output json |
+  jq -e '.containerDefinitions |= map(del(.environment, .environmentFiles, .secrets, .repositoryCredentials, .logConfiguration.secretOptions))' \
+  > "$RUNNER_TEMP/fixcontena-task-definition.json"

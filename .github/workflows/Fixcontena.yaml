@@ -73,19 +73,63 @@ jobs:
         env:
           FIXCONTENA_GREEN_IMAGE: ${{ steps.images.outputs.green }}
         run: bash .github/scriptFIX/fixcontena-images.sh promote
+      - name: Green のタスク定義をアーティファクトに保存
+        if: steps.deployment.outcome == 'success'
+        uses: actions/upload-artifact@v7
+        with:
+          name: fixcontena-task-definition
+          path: ${{ runner.temp }}/fixcontena-task-definition.json
+          if-no-files-found: error
     outputs:
       unchanged: ${{ steps.images.outputs.green == steps.images.outputs.blue && steps.images.outcome == 'success' }}
       rollback: ${{ steps.deployment.outputs.rollback }}
 
+  publish-task-definition:
+    name: タスク定義を GitHub にプッシュ
+    needs: release
+    if: needs.release.outputs.unchanged == 'false'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8
+        with:
+          name: fixcontena-task-definition
+          path: ${{ runner.temp }}
+      - name: タスク定義を専用ブランチにプッシュ
+        run: |
+          set -euo pipefail
+          branch=fixcontena-task-definitions
+          if git ls-remote --exit-code --heads origin "refs/heads/$branch" > /dev/null; then
+            git fetch --no-tags origin "refs/heads/$branch"
+            git switch -c "$branch" FETCH_HEAD
+          else
+            [[ $? == 2 ]]
+            git switch --orphan "$branch"
+          fi
+          path="task-definitions/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
+          mkdir -p task-definitions
+          cp "$RUNNER_TEMP/fixcontena-task-definition.json" "$path"
+          git add -- "$path"
+          if ! git diff --cached --quiet; then
+            git -c user.name='github-actions[bot]' \
+              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
+              commit -m "Save Fixcontena task definition for $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
+            git push origin "HEAD:refs/heads/$branch"
+          fi
+          printf 'タスク定義: %s/%s/blob/%s/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$branch" "$path" >> "$GITHUB_STEP_SUMMARY"
+
   report:
     if: ${{ always() && github.ref == 'refs/heads/main' }}
-    needs: release
+    needs: [release, publish-task-definition]
     runs-on: ubuntu-latest
     steps:
       - name: 結果を記録して設定済みの通知先に送信
         env:
           NOTIFICATION_TEST: ${{ inputs.notification_test }}
           RELEASE_RESULT: ${{ needs.release.result }}
+          PUBLISH_RESULT: ${{ needs.publish-task-definition.result }}
           UNCHANGED: ${{ needs.release.outputs.unchanged }}
           ROLLBACK: ${{ needs.release.outputs.rollback }}
           SLACK_WEBHOOK: ${{ secrets.FIXDEPOY_FROM_GITHUB_WEBHOOK_URL }}
@@ -99,6 +143,9 @@ jobs:
             false:failure:*:UPDATE_ROLLBACK_COMPLETE) status='❌ 失敗（ロールバック済み）' ;;
             *) status='❌ 失敗' ;;
           esac
+          if [[ "$RELEASE_RESULT" == success && "$PUBLISH_RESULT" == failure ]]; then
+            status='❌ 失敗（タスク定義の GitHub 保存）'
+          fi
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           printf '## Fixcontena %s\n\n%s\n' "$status" "$url" >> "$GITHUB_STEP_SUMMARY"
           if [[ -z "$SLACK_WEBHOOK" ]]; then
