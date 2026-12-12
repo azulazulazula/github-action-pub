@@ -31,7 +31,8 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: ビルド対象のソースをチェックアウト
+        uses: actions/checkout@v7.0.1
         with:
           persist-credentials: false
       - name: AWS に OIDC で接続
@@ -92,7 +93,8 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/checkout@v7.0.1
+      - name: タスク定義の保存用にリポジトリをチェックアウト
+        uses: actions/checkout@v7.0.1
       - uses: actions/download-artifact@v8
         with:
           name: fixcontena-task-definition
