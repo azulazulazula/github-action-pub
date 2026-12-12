@@ -82,7 +82,7 @@ jobs:
           RELEASE_RESULT: ${{ needs.release.result }}
           UNCHANGED: ${{ needs.release.outputs.unchanged }}
           ROLLBACK: ${{ needs.release.outputs.rollback }}
-          SLACK_WEBHOOK: ${{ secrets.FIXCONTENA_SLACK_WEBHOOK_URL }}
+          SLACK_WEBHOOK: ${{ secrets.FIXDEPOY_FROM_GITHUB_WEBHOOK_URL }}
         run: |
           case "$RELEASE_RESULT:$UNCHANGED:$ROLLBACK" in
             success:true:*) status='変更なし' ;;
