@@ -1,0 +1,90 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Temporary Amazon Linux host for capturing the internal Fixcontena NLB through SSM.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+    Default: vpc-064e752b27fca128b
+  SubnetId:
+    Type: AWS::EC2::Subnet::Id
+    Default: subnet-0c4b5a722c31cdb96
+    Description: Subnet in the NLB VPC with an active route to the Internet Gateway.
+  NlbCidr:
+    Type: String
+    Default: 10.0.0.0/16
+    Description: CIDR containing the internal NLB addresses.
+  AmiId:
+    Type: AWS::SSM::Parameter::Value<AWS::EC2::Image::Id>
+    Default: /aws/service/ami-amazon-linux-latest/al2023-ami-kernel-default-arm64
+Resources:
+  CaptureSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Allows SSM registration and HTTP requests to the internal NLB.
+        must:
+          - Keep ingress closed and allow SSM outbound HTTPS.
+    Properties:
+      GroupDescription: Outbound access for the Fixcontena SSM capture host
+      VpcId: !Ref VpcId
+      SecurityGroupEgress:
+        - IpProtocol: tcp
+          FromPort: 443
+          ToPort: 443
+          CidrIp: 0.0.0.0/0
+          Description: HTTPS to AWS Systems Manager
+        - IpProtocol: tcp
+          FromPort: 80
+          ToPort: 80
+          CidrIp: !Ref NlbCidr
+          Description: HTTP to the internal NLB
+  CaptureLaunchTemplate:
+    Type: AWS::EC2::LaunchTemplate
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Sets the instance security, SSM profile and disposable storage.
+        must:
+          - Require IMDSv2 and delete the encrypted root volume with the instance.
+    Properties:
+      LaunchTemplateData:
+        ImageId: !Ref AmiId
+        InstanceType: t4g.nano
+        IamInstanceProfile:
+          Name: !ImportValue fixcontena-ssm-capture-instance-profile
+        MetadataOptions:
+          HttpTokens: required
+          HttpPutResponseHopLimit: 1
+        CreditSpecification:
+          CpuCredits: standard
+        NetworkInterfaces:
+          - DeviceIndex: 0
+            AssociatePublicIpAddress: true
+            DeleteOnTermination: true
+            Groups: [!Ref CaptureSecurityGroup]
+            SubnetId: !Ref SubnetId
+        BlockDeviceMappings:
+          - DeviceName: /dev/xvda
+            Ebs:
+              DeleteOnTermination: true
+              Encrypted: true
+              VolumeType: gp3
+              VolumeSize: 8
+  CaptureInstance:
+    Type: AWS::EC2::Instance
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Relays Session Manager port forwarding to the NLB for screenshots.
+        must:
+          - Delete the stack after capturing both responses.
+    Properties:
+      LaunchTemplate:
+        LaunchTemplateId: !Ref CaptureLaunchTemplate
+        Version: !GetAtt CaptureLaunchTemplate.LatestVersionNumber
+      Tags:
+        - Key: Name
+          Value: !Ref AWS::StackName
+Outputs:
+  InstanceId:
+    Value: !Ref CaptureInstance
