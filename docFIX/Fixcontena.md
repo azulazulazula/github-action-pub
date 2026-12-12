@@ -10,6 +10,8 @@ GitHub Actions の `Fixcontena` を `main` で手動実行する。既存 VPC �
 
 ## 実行前の準備
 
+Slack 通知だけをテストする場合は、`Run workflow` で `main` を選び、`notification_test` をオンにする。ECR・ECS・NLB の操作は行わず、`#from-github` に「Fixcontena 通知テスト」と実行 URL を送る。Secret が未設定ならテストは失敗する。
+
 - `ra-men-role` に、既存の Fixdepoy デプロイポリシーに加えて `.github/iam/policies/fixcontena.json` を別の管理ポリシーとして適用する。タスクは既存の `ecsTaskExecutionRole` で専用 ECR からイメージを取得する。
 - NLB は内部向け。検証中の HTTP 接続には VPC に到達できる接続元が必要で、ECS / NLB のヘルスは AWS API で判定する。スタック削除後にその NLB の DNS へは接続できない。
 - 過去イメージの整理を設定する場合は、少なくとも直近の成功タグと対応する digest を残す。

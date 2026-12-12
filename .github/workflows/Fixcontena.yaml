@@ -2,6 +2,11 @@ name: Fixcontena
 
 on:
   workflow_dispatch:
+    inputs:
+      notification_test:
+        description: Slack 通知だけをテストする
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -18,7 +23,7 @@ env:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' && !inputs.notification_test
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 110
@@ -79,16 +84,18 @@ jobs:
     steps:
       - name: 結果を記録して設定済みの通知先に送信
         env:
+          NOTIFICATION_TEST: ${{ inputs.notification_test }}
           RELEASE_RESULT: ${{ needs.release.result }}
           UNCHANGED: ${{ needs.release.outputs.unchanged }}
           ROLLBACK: ${{ needs.release.outputs.rollback }}
           SLACK_WEBHOOK: ${{ secrets.FIXDEPOY_FROM_GITHUB_WEBHOOK_URL }}
         run: |
-          case "$RELEASE_RESULT:$UNCHANGED:$ROLLBACK" in
-            success:true:*) status='変更なし' ;;
-            success:*) status='成功' ;;
-            cancelled:*) status='❌ キャンセル' ;;
-            failure:*:UPDATE_ROLLBACK_COMPLETE) status='❌ 失敗（ロールバック済み）' ;;
+          case "$NOTIFICATION_TEST:$RELEASE_RESULT:$UNCHANGED:$ROLLBACK" in
+            true:*) status='通知テスト' ;;
+            false:success:true:*) status='変更なし' ;;
+            false:success:*) status='成功' ;;
+            false:cancelled:*) status='❌ キャンセル' ;;
+            false:failure:*:UPDATE_ROLLBACK_COMPLETE) status='❌ 失敗（ロールバック済み）' ;;
             *) status='❌ 失敗' ;;
           esac
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
@@ -96,4 +103,7 @@ jobs:
           if [[ -n "$SLACK_WEBHOOK" ]]; then
             jq -n --arg text "Fixcontena $status"$'\n'"$url" '{text:$text,unfurl_links:false}' |
               curl --fail --silent --show-error --max-time 15 -H 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK"
+          elif [[ "$NOTIFICATION_TEST" == true ]]; then
+            echo "::error::Slack 通知用の Secret FIXDEPOY_FROM_GITHUB_WEBHOOK_URL が未設定です"
+            exit 1
           fi
