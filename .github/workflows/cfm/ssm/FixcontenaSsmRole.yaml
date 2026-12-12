@@ -1,0 +1,35 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Description: Instance role and profile for the temporary Fixcontena SSM capture host.
+Metadata:
+  AWSToolsMetrics:
+    AWSAgentToolkit: aws-cloudformation@3
+Resources:
+  CaptureRole:
+    Type: AWS::IAM::Role
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Gives the capture instance access to Systems Manager.
+        must:
+          - Keep the role dedicated to EC2 and SSM.
+    Properties:
+      AssumeRolePolicyDocument:
+        Version: '2012-10-17'
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: ec2.amazonaws.com
+            Action: sts:AssumeRole
+      ManagedPolicyArns:
+        - !Sub 'arn:${AWS::Partition}:iam::aws:policy/AmazonSSMManagedInstanceCore'
+  CaptureProfile:
+    Type: AWS::IAM::InstanceProfile
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Attaches the SSM role to the temporary capture instance.
+    Properties:
+      Roles: [!Ref CaptureRole]
+Outputs:
+  InstanceProfileName:
+    Value: !Ref CaptureProfile
+    Export:
+      Name: fixcontena-ssm-capture-instance-profile
