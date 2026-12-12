@@ -6,7 +6,7 @@ GitHub Actions の `Fixcontena` を `main` で手動実行する。既存 VPC �
 2. NLB と ECS を作成し、前回成功したイメージの digest を Blue として起動する。成功履歴がない場合は、同じ Dockerfile からバージョン表示が `bootstrap` のイメージを作って使う。
 3. 同じ ECS スタックに新しい digest の UPDATE チェンジセットを実行する。新しい ECS デプロイが `SUCCESSFUL`、本番 NLB の転送先が切り替わって healthy、起動済みタスクの digest が候補と一致することを確認する。同じ digest は変更なしとする。
 4. 検証が終わったら、その実行で作成した ECS → NLB の順で削除する。成功したイメージにだけ `release-<run-id>-<attempt>` タグを付ける。ECR と既存 VPC は再利用する。既存の定期削除リストと区別するため、検証スタック名は `eiei-mun-fc-ecs-` または `eiei-mun-fc-nlb-` で始める。
-5. Fixdepoy と同じ Actions Secret `FIXDEPOY_FROM_GITHUB_WEBHOOK_URL` を使い、Slack の `#from-github` に成否と Actions 実行 URL を送信する。Secret が未設定の場合は Actions サマリーに結果を記録する。
+5. ECR・ECS・NLB の処理と後片付けが成功したら「成功」、途中で失敗したら「❌ 失敗」と Actions 実行 URL を Slack の `#from-github` に送る。イメージ差分がない場合は「成功（変更なし）」とする。Fixdepoy と同じ Actions Secret `FIXDEPOY_FROM_GITHUB_WEBHOOK_URL` を使う。未設定や送信エラーの場合は、Actions サマリーに結果を残して通知ジョブを失敗させる。
 
 ## 実行前の準備
 

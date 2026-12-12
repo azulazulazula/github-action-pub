@@ -90,9 +90,10 @@ jobs:
           ROLLBACK: ${{ needs.release.outputs.rollback }}
           SLACK_WEBHOOK: ${{ secrets.FIXDEPOY_FROM_GITHUB_WEBHOOK_URL }}
         run: |
+          set -euo pipefail
           case "$NOTIFICATION_TEST:$RELEASE_RESULT:$UNCHANGED:$ROLLBACK" in
             true:*) status='通知テスト' ;;
-            false:success:true:*) status='変更なし' ;;
+            false:success:true:*) status='成功（変更なし）' ;;
             false:success:*) status='成功' ;;
             false:cancelled:*) status='❌ キャンセル' ;;
             false:failure:*:UPDATE_ROLLBACK_COMPLETE) status='❌ 失敗（ロールバック済み）' ;;
@@ -100,10 +101,9 @@ jobs:
           esac
           url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           printf '## Fixcontena %s\n\n%s\n' "$status" "$url" >> "$GITHUB_STEP_SUMMARY"
-          if [[ -n "$SLACK_WEBHOOK" ]]; then
-            jq -n --arg text "Fixcontena $status"$'\n'"$url" '{text:$text,unfurl_links:false}' |
-              curl --fail --silent --show-error --max-time 15 -H 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK"
-          elif [[ "$NOTIFICATION_TEST" == true ]]; then
+          if [[ -z "$SLACK_WEBHOOK" ]]; then
             echo "::error::Slack 通知用の Secret FIXDEPOY_FROM_GITHUB_WEBHOOK_URL が未設定です"
             exit 1
           fi
+          jq -n --arg text "Fixcontena $status"$'\n'"$url" '{text:$text,unfurl_links:false}' |
+            curl --fail --silent --show-error --max-time 15 -H 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK"
