@@ -10,6 +10,8 @@ GitHub Actions の `Fixcontena` を `main` で手動実行する。既存 VPC �
 
 ## 実行前の準備
 
+Green への切り替えと後片付けが成功すると、実際に稼働した ECS タスクの定義を `fixcontena-task-definitions` ブランチの `task-definitions/<実行ID>-<試行番号>.json` にプッシュする。コンテナの環境変数・シークレット参照・レジストリ認証情報は保存用 JSON から省く。GitHub への保存に失敗した場合は、Slack の結果にも実行 URL とともに表示する。
+
 Slack 通知だけをテストする場合は、`Run workflow` で `main` を選び、`notification_test` をオンにする。ECR・ECS・NLB の操作は行わず、`#from-github` に「Fixcontena 通知テスト」と実行 URL を送る。Secret が未設定ならテストは失敗する。
 
 - `ra-men-role` に、既存の Fixdepoy デプロイポリシーに加えて `.github/iam/policies/fixcontena.json` を別の管理ポリシーとして適用する。タスクは既存の `ecsTaskExecutionRole` で専用 ECR からイメージを取得する。
