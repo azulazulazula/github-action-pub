@@ -52,7 +52,7 @@ jobs:
           persist-credentials: false
       - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          role-to-assume: ${{ steps.source.outputs.prefix == 'eiei-mun-fc' && 'arn:aws:iam::798452926315:role/eiei-mun-fixcontena-deploy' || 'arn:aws:iam::798452926315:role/ra-men-role' }}
           aws-region: ap-south-1
           allowed-account-ids: "798452926315"
       - uses: actions/download-artifact@v8

@@ -41,7 +41,7 @@ jobs:
       - name: AWS に OIDC で接続
         uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
-          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          role-to-assume: arn:aws:iam::798452926315:role/eiei-mun-fixcontena-deploy
           aws-region: ${{ env.AWS_REGION }}
           allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           role-duration-seconds: 3600
