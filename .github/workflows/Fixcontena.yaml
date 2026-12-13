@@ -19,7 +19,7 @@ concurrency:
 env:
   AWS_ACCOUNT_ID: "798452926315"
   AWS_REGION: ap-south-1
-  ECR_REPOSITORY: eiei-mun-fixcontena
+  ECR_REPOSITORY: eiei-mun-ecr
 
 jobs:
   release:
