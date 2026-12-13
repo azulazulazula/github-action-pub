@@ -1,0 +1,60 @@
+name: テストイメージを Amazon ECR にプッシュ
+
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  push:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    environment: prod
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      AWS_REGION: ap-south-1
+      AWS_ACCOUNT_ID: "798452926315"
+      AWS_ROLE_NAME: ra-men-role
+      ECR_REPOSITORY: eiei-mun-ecr
+      DOCKERFILE_PATH: docker/ecr-test/Dockerfile
+    steps:
+      - name: Dockerfile とビルド資材を取得
+        uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: テストイメージをビルド
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
+          registry="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+          image="$registry/$ECR_REPOSITORY:$tag"
+          build_context=$(dirname -- "$DOCKERFILE_PATH")
+          docker build --platform linux/amd64 --provenance=false --sbom=false \
+            --file "$DOCKERFILE_PATH" --tag "$image" "$build_context"
+          printf 'ECR_REGISTRY=%s\nIMAGE_TAG=%s\nIMAGE_URI=%s\n' "$registry" "$tag" "$image" >> "$GITHUB_ENV"
+
+      - name: OIDC で AWS に認証
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ format('arn:aws:iam::{0}:role/{1}', env.AWS_ACCOUNT_ID, env.AWS_ROLE_NAME) }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+
+      - name: ECR にプッシュして登録を確認
+        shell: bash
+        run: |
+          set -euo pipefail
+          aws ecr get-login-password --region "$AWS_REGION" |
+            docker login --username AWS --password-stdin "$ECR_REGISTRY"
+          trap 'docker logout "$ECR_REGISTRY"' EXIT
+          docker push "$IMAGE_URI"
+          digest=$(aws ecr batch-get-image --region "$AWS_REGION" \
+            --repository-name "$ECR_REPOSITORY" --image-ids "imageTag=$IMAGE_TAG" \
+            --query 'images[0].imageId.imageDigest' --output text)
+          [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
+          printf 'Image: `%s`\n\nDigest: `%s`\n' "$IMAGE_URI" "$digest" | tee -a "$GITHUB_STEP_SUMMARY"
