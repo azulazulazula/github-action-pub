@@ -1,0 +1,40 @@
+name: Delete Amazon ECR test image
+
+on:
+  workflow_dispatch:
+    inputs:
+      image_tag:
+        description: Test image tag from the push workflow summary (gha-RUN_ID-ATTEMPT)
+        required: true
+        type: string
+
+permissions:
+  id-token: write
+
+jobs:
+  ecr:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: prod
+    timeout-minutes: 10
+    env:
+      ECR_REPOSITORY: testnamespace/mytest1
+    steps:
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          aws-region: ap-southeast-2
+          allowed-account-ids: "798452926315"
+      - name: Delete the specified test tag
+        shell: bash
+        env:
+          IMAGE_TAG: ${{ inputs.image_tag }}
+        run: |
+          set -euo pipefail
+          [[ "$IMAGE_TAG" =~ ^gha-[1-9][0-9]*-[1-9][0-9]*$ ]]
+          result=$(aws ecr batch-delete-image --repository-name "$ECR_REPOSITORY" \
+            --image-ids "imageTag=$IMAGE_TAG" --output json)
+          jq -e '(.imageIds | length) == 1 or
+            ((.failures | length) == 1 and .failures[0].failureCode == "ImageNotFound")' \
+            <<< "$result" >/dev/null || { printf '%s\n' "$result" >&2; exit 1; }
+          printf 'Tag absent: `%s`\n' "$IMAGE_TAG" >> "$GITHUB_STEP_SUMMARY"

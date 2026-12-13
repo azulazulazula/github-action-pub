@@ -30,7 +30,7 @@ jobs:
           set -euo pipefail
           tag="gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           image="$ECR_REGISTRY/$ECR_REPOSITORY:$tag"
-          docker build --tag "$image" docker/ecr-test
+          docker build --platform linux/amd64 --provenance=false --sbom=false --tag "$image" docker/ecr-test
           printf 'IMAGE_TAG=%s\nIMAGE_URI=%s\n' "$tag" "$image" >> "$GITHUB_ENV"
 
       - name: Assume AWS role
