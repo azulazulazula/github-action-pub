@@ -12,6 +12,9 @@ cf() {
 }
 
 if [[ ${1:-} == cleanup ]]; then
+  state_dir=${2:?stack ID directory required}
+  stack_prefix=${3:?stack prefix required}
+  [[ "$stack_prefix" == eiei-mun || "$stack_prefix" == eiei-mun-fc ]]
   for component in ECS NLB; do
     file="$state_dir/$component"
     [[ -s "$file" ]] || continue

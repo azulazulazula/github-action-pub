@@ -1,0 +1,67 @@
+name: Delete Fixdepoy ECS and NLB
+
+on:
+  workflow_dispatch:
+    inputs:
+      deployment_run_id:
+        description: 削除対象の ECS デプロイ実行 ID
+        type: string
+        required: true
+      deployment_run_attempt:
+        description: 削除対象の試行番号
+        type: string
+        required: true
+        default: "1"
+
+permissions:
+  contents: read
+  id-token: write
+  actions: read
+
+concurrency:
+  group: fixdepoy-ecs-deployment
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 30
+    steps:
+      - name: 削除対象のデプロイ実行を確認
+        id: source
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RUN_ID: ${{ inputs.deployment_run_id }}
+          RUN_ATTEMPT: ${{ inputs.deployment_run_attempt }}
+        run: |
+          set -euo pipefail
+          [[ "$RUN_ID" =~ ^[1-9][0-9]*$ && "$RUN_ATTEMPT" =~ ^[1-9][0-9]*$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT")
+          jq -e '.head_branch == "main" and .event == "workflow_dispatch" and .status == "completed"' <<< "$run" >/dev/null
+          case "$(jq -r '.path | split("@")[0]' <<< "$run")" in
+            .github/workflows/Fixcontena.yaml) prefix=eiei-mun-fc ;;
+            .github/workflows/Fixdepoy-ecs-deploy.yaml) prefix=eiei-mun ;;
+            *) exit 1 ;;
+          esac
+          printf 'prefix=%s\n' "$prefix" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          aws-region: ap-south-1
+          allowed-account-ids: "798452926315"
+      - uses: actions/download-artifact@v8
+        with:
+          name: ecs-stacks-${{ inputs.deployment_run_attempt }}
+          run-id: ${{ inputs.deployment_run_id }}
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/stack-ids
+      - name: ECS を削除してから NLB を削除
+        env:
+          STACK_PREFIX: ${{ steps.source.outputs.prefix }}
+        run: bash .github/scriptFIX/deploy-fixdepoy-ecs.sh cleanup "$RUNNER_TEMP/stack-ids" "$STACK_PREFIX"
