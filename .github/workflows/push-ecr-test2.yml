@@ -1,4 +1,4 @@
-name: テストイメージを Amazon ECR にプッシュ
+name: テストイメージを Amazon ECR にプッシュ Ver2
 
 on:
   workflow_dispatch:
