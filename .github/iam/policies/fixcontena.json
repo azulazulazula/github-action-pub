@@ -171,7 +171,6 @@
       "Sid": "ManageFixcontenaImages",
       "Effect": "Allow",
       "Action": [
-        "ecr:CreateRepository",
         "ecr:DescribeRepositories",
         "ecr:DescribeImages",
         "ecr:BatchCheckLayerAvailability",
@@ -181,7 +180,7 @@
         "ecr:PutImage",
         "ecr:BatchGetImage"
       ],
-      "Resource": "arn:aws:ecr:ap-south-1:798452926315:repository/eiei-mun-fixcontena"
+      "Resource": "arn:aws:ecr:ap-south-1:798452926315:repository/eiei-mun-ecr"
     },
     {
       "Sid": "AuthenticateToFixcontenaRegistry",

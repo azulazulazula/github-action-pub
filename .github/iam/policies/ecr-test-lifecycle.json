@@ -5,10 +5,15 @@
       "Effect": "Allow",
       "Action": [
         "ecr:DescribeRepositories",
-        "ecr:CreateRepository",
+        "ecr:BatchCheckLayerAvailability",
+        "ecr:InitiateLayerUpload",
+        "ecr:UploadLayerPart",
+        "ecr:CompleteLayerUpload",
+        "ecr:PutImage",
+        "ecr:BatchGetImage",
         "ecr:BatchDeleteImage"
       ],
-      "Resource": "arn:aws:ecr:ap-southeast-2:798452926315:repository/testnamespace/mytest1"
+      "Resource": "arn:aws:ecr:ap-south-1:798452926315:repository/test2"
     }
   ]
 }

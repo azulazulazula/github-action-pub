@@ -15,10 +15,10 @@ jobs:
       contents: read
       id-token: write
     env:
-      AWS_REGION: ap-southeast-2
+      AWS_REGION: ap-south-1
       AWS_ACCOUNT_ID: "798452926315"
       AWS_ROLE_NAME: ra-men-role
-      ECR_REPOSITORY: testnamespace/mytest1
+      ECR_REPOSITORY: test2
       DOCKERFILE_PATH: docker/ecr-test/Dockerfile
     steps:
       - name: Dockerfile とビルド資材を取得

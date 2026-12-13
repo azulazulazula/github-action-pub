@@ -20,18 +20,8 @@ if [[ ${1:-} == promote ]]; then
   exit 0
 fi
 
-if ! repository=$(aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" --output json 2>&1); then
-  if [[ "$repository" != *RepositoryNotFoundException* ]]; then
-    printf '%s\n' "$repository" >&2
-    exit 1
-  fi
-  if [[ ${1:-} != prepare ]]; then
-    printf 'Run the Fixcontena preparation workflow first.\n' >&2
-    exit 1
-  fi
-  aws ecr create-repository --repository-name "$ECR_REPOSITORY" \
-    --image-tag-mutability IMMUTABLE --query repository.repositoryName --output text
-fi
+aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" \
+  --query 'repositories[0].repositoryUri' --output text
 if [[ ${1:-} == prepare ]]; then
   exit 0
 fi

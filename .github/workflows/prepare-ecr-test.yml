@@ -1,4 +1,4 @@
-name: Prepare Amazon ECR test repository
+name: Prepare Mumbai ECR test repository
 
 on:
   workflow_dispatch:
@@ -13,24 +13,19 @@ jobs:
     environment: prod
     timeout-minutes: 10
     env:
-      ECR_REPOSITORY: testnamespace/mytest1
+      ECR_REPOSITORY: test2
     steps:
       - uses: aws-actions/configure-aws-credentials@v6.3.0
         with:
           role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
-          aws-region: ap-southeast-2
+          aws-region: ap-south-1
           allowed-account-ids: "798452926315"
-      - name: Prepare test repository
+      - name: CloudFormation 管理下の test2 を確認
         shell: bash
         run: |
           set -euo pipefail
-          if result=$(aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" \
-            --query 'repositories[0].repositoryUri' --output text 2>&1); then
-            printf 'Existing repository: %s\n' "$result"
-          elif [[ "$result" == *RepositoryNotFoundException* ]]; then
-            aws ecr create-repository --repository-name "$ECR_REPOSITORY" \
-              --image-tag-mutability IMMUTABLE --query repository.repositoryUri --output text
-          else
-            printf '%s\n' "$result" >&2
-            exit 1
-          fi
+          name=$(aws cloudformation describe-stacks --stack-name eiei-mun-ecr \
+            --query "Stacks[0].Outputs[?OutputKey=='Test2RepositoryName'].OutputValue | [0]" --output text)
+          [[ "$name" == "$ECR_REPOSITORY" ]]
+          aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" \
+            --query 'repositories[0].repositoryUri' --output text

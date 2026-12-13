@@ -105,7 +105,7 @@ if [[ ${TEST_LISTENER:-false} == true ]]; then
   ecs_template="$state_dir/ECS-with-test-listener.yaml"
 fi
 if [[ "$stack_prefix" == eiei-mun-fc ]]; then
-  image_pattern='^798452926315\.dkr\.ecr\.ap-south-1\.amazonaws\.com/eiei-mun-fixcontena@sha256:[a-f0-9]{64}$'
+  image_pattern='^798452926315\.dkr\.ecr\.ap-south-1\.amazonaws\.com/eiei-mun-ecr@sha256:[a-f0-9]{64}$'
   [[ "$FIXCONTENA_BLUE_IMAGE" =~ $image_pattern && "$FIXCONTENA_GREEN_IMAGE" =~ $image_pattern ]]
   [[ $(grep -c '^[[:space:]]*Image:' "$ecs_template") == 1 ]]
   [[ $(grep -c '^[[:space:]]*ContainerDefinitions:' "$ecs_template") == 1 ]]
