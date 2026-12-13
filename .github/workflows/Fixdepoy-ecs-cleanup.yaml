@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       deployment_run_id:
-        description: 削除対象の ECS デプロイ実行 ID
+        description: 削除対象の準備実行 ID（または旧デプロイ実行 ID）
         type: string
         required: true
       deployment_run_attempt:
@@ -42,7 +42,7 @@ jobs:
           run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RUN_ID/attempts/$RUN_ATTEMPT")
           jq -e '.head_branch == "main" and .event == "workflow_dispatch" and .status == "completed"' <<< "$run" >/dev/null
           case "$(jq -r '.path | split("@")[0]' <<< "$run")" in
-            .github/workflows/Fixcontena.yaml) prefix=eiei-mun-fc ;;
+            .github/workflows/Fixcontena-prepare.yaml|.github/workflows/Fixcontena.yaml) prefix=eiei-mun-fc ;;
             .github/workflows/Fixdepoy-ecs-deploy.yaml) prefix=eiei-mun ;;
             *) exit 1 ;;
           esac

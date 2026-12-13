@@ -3,6 +3,9 @@ name: Fixcontena
 on:
   workflow_dispatch:
     inputs:
+      prepared_stack_suffix:
+        description: 準備サマリーのスタック識別子（通知テスト時は不要）
+        type: string
       notification_test:
         description: Slack 通知だけをテストする
         type: boolean
@@ -42,41 +45,42 @@ jobs:
           aws-region: ${{ env.AWS_REGION }}
           allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
           role-duration-seconds: 3600
+      - name: 準備済みスタックを確認
+        env:
+          PREPARED_STACK_SUFFIX: ${{ inputs.prepared_stack_suffix }}
+        run: |
+          set -euo pipefail
+          [[ "$PREPARED_STACK_SUFFIX" =~ ^[0-9]{14}$ ]]
+          for component in ecs nlb; do
+            status=$(aws cloudformation describe-stacks --stack-name "eiei-mun-fc-$component-$PREPARED_STACK_SUFFIX" \
+              --query 'Stacks[0].StackStatus' --output text)
+            [[ "$status" =~ ^(CREATE_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE)$ ]]
+          done
       - name: HTTP アプリをビルドして ECR にプッシュ
         id: images
         timeout-minutes: 10
         run: bash .github/scriptFIX/fixcontena-images.sh build
-      - name: Blue を作成して Green に切り替える
+      - name: 準備済み ECS サービスを Green に切り替える
         id: deployment
-        if: steps.images.outputs.green != steps.images.outputs.blue
-        timeout-minutes: 48
+        timeout-minutes: 38
         env:
-          FIXCONTENA_BLUE_IMAGE: ${{ steps.images.outputs.blue }}
+          PREPARED_STACK_SUFFIX: ${{ inputs.prepared_stack_suffix }}
           FIXCONTENA_GREEN_IMAGE: ${{ steps.images.outputs.green }}
-        run: bash .github/scriptFIX/deploy-fixdepoy-ecs.sh
-      - name: 削除用にスタック ID を保存
-        if: ${{ always() }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: ecs-stacks-${{ github.run_attempt }}
-          path: |
-            ${{ runner.temp }}/fixdepoy-ecs-${{ github.run_id }}-${{ github.run_attempt }}/ECS
-            ${{ runner.temp }}/fixdepoy-ecs-${{ github.run_id }}-${{ github.run_attempt }}/NLB
-          if-no-files-found: ignore
+        run: bash .github/scriptFIX/deploy-fixdepoy-ecs.sh update
       - name: 成功イメージを次回の Blue として記録
-        if: steps.images.outputs.green != steps.images.outputs.blue
+        if: steps.deployment.outputs.unchanged == 'false'
         env:
           FIXCONTENA_GREEN_IMAGE: ${{ steps.images.outputs.green }}
         run: bash .github/scriptFIX/fixcontena-images.sh promote
       - name: Green のタスク定義をアーティファクトに保存
-        if: steps.deployment.outcome == 'success'
+        if: steps.deployment.outputs.unchanged == 'false'
         uses: actions/upload-artifact@v7
         with:
           name: fixcontena-task-definition
           path: ${{ runner.temp }}/fixcontena-task-definition.json
           if-no-files-found: error
     outputs:
-      unchanged: ${{ steps.images.outputs.green == steps.images.outputs.blue && steps.images.outcome == 'success' }}
+      unchanged: ${{ steps.deployment.outputs.unchanged }}
       rollback: ${{ steps.deployment.outputs.rollback }}
 
   publish-task-definition:

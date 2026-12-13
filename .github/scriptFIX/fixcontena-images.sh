@@ -22,9 +22,6 @@ fi
 
 aws ecr describe-repositories --repository-names "$ECR_REPOSITORY" \
   --query 'repositories[0].repositoryUri' --output text
-if [[ ${1:-} == prepare ]]; then
-  exit 0
-fi
 aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
 
 build_image() {
@@ -33,15 +30,20 @@ build_image() {
     --build-arg "APP_VERSION=$2" -t "$uri:$1" docker/fixcontena
 }
 
-blue=$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" --output json |
-  jq -r '[.imageDetails[] as $image | $image.imageTags[]? |
-    capture("^release-(?<run>[0-9]+)-(?<attempt>[0-9]+)$") |
-    {run:(.run|tonumber),attempt:(.attempt|tonumber),digest:$image.imageDigest}] |
-    sort_by(.run,.attempt) | last | .digest // empty')
-if [[ -z "$blue" ]]; then
-  build_image "bootstrap-$suffix" bootstrap
-  docker push "$uri:bootstrap-$suffix"
-  blue=$(image_digest "bootstrap-$suffix")
+if [[ ${1:-} == prepare ]]; then
+  blue=$(aws ecr describe-images --repository-name "$ECR_REPOSITORY" --output json |
+    jq -r '[.imageDetails[] as $image | $image.imageTags[]? |
+      capture("^release-(?<run>[0-9]+)-(?<attempt>[0-9]+)$") |
+      {run:(.run|tonumber),attempt:(.attempt|tonumber),digest:$image.imageDigest}] |
+      sort_by(.run,.attempt) | last | .digest // empty')
+  if [[ -z "$blue" ]]; then
+    build_image "bootstrap-$suffix" bootstrap
+    docker push "$uri:bootstrap-$suffix"
+    blue=$(image_digest "bootstrap-$suffix")
+  fi
+  [[ "$blue" =~ ^sha256:[a-f0-9]{64}$ ]]
+  printf 'blue=%s@%s\n' "$uri" "$blue" >> "$GITHUB_OUTPUT"
+  exit 0
 fi
 
 tag="candidate-$GITHUB_SHA-$suffix"
@@ -53,5 +55,5 @@ address=$(docker port "$container" 80/tcp)
 [[ "$(curl --fail --silent --show-error --max-time 5 "http://$address/")" == "Fixcontena $GITHUB_SHA" ]]
 docker push "$uri:$tag"
 green=$(image_digest "$tag")
-[[ "$blue" =~ ^sha256:[a-f0-9]{64}$ && "$green" =~ ^sha256:[a-f0-9]{64}$ ]]
-printf 'blue=%s@%s\ngreen=%s@%s\n' "$uri" "$blue" "$uri" "$green" >> "$GITHUB_OUTPUT"
+[[ "$green" =~ ^sha256:[a-f0-9]{64}$ ]]
+printf 'green=%s@%s\n' "$uri" "$green" >> "$GITHUB_OUTPUT"
