@@ -3,8 +3,9 @@ set -euo pipefail
 export AWS_PAGER=""
 
 state_dir="$RUNNER_TEMP/fixdepoy-ecs-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+phase=${1:-standalone}
 stack_prefix=eiei-mun
-if [[ -n ${FIXCONTENA_BLUE_IMAGE:-} ]]; then
+if [[ "$phase" == prepare || "$phase" == update ]]; then
   stack_prefix=eiei-mun-fc
 fi
 cf() {
@@ -104,34 +105,42 @@ if [[ ${TEST_LISTENER:-false} == true ]]; then
     "$ecs_template" > "$state_dir/ECS-with-test-listener.yaml"
   ecs_template="$state_dir/ECS-with-test-listener.yaml"
 fi
-if [[ "$stack_prefix" == eiei-mun-fc ]]; then
-  image_pattern='^798452926315\.dkr\.ecr\.ap-south-1\.amazonaws\.com/eiei-mun-ecr@sha256:[a-f0-9]{64}$'
-  [[ "$FIXCONTENA_BLUE_IMAGE" =~ $image_pattern && "$FIXCONTENA_GREEN_IMAGE" =~ $image_pattern ]]
+image_pattern='^798452926315\.dkr\.ecr\.ap-south-1\.amazonaws\.com/eiei-mun-ecr@sha256:[a-f0-9]{64}$'
+render_ecs_template() {
+  local image=$1 destination=$2
+  [[ "$image" =~ $image_pattern ]]
   [[ $(grep -c '^[[:space:]]*Image:' "$ecs_template") == 1 ]]
   [[ $(grep -c '^[[:space:]]*ContainerDefinitions:' "$ecs_template") == 1 ]]
-  for variant in blue green; do
-    image="$FIXCONTENA_BLUE_IMAGE"
-    if [[ "$variant" == green ]]; then image="$FIXCONTENA_GREEN_IMAGE"; fi
-    sed -e "s|^          Image:.*|          Image: $image|" \
-      -e '/^      ContainerDefinitions:/i\      ExecutionRoleArn: arn:aws:iam::798452926315:role/ecsTaskExecutionRole' \
-      "$ecs_template" > "$state_dir/ECS-$variant.yaml"
-    grep -Fq "Image: $image" "$state_dir/ECS-$variant.yaml"
-    grep -q '^      ExecutionRoleArn:' "$state_dir/ECS-$variant.yaml"
-  done
-  ecs_template="$state_dir/ECS-blue.yaml"
-fi
-printf 'ECS TestListenerRule enabled: %s\n' "${TEST_LISTENER:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
-create_stack NLB "$nlb_stack" .github/workflows/cfnFIX/NLB.yaml
-listener=$(stack_output "$nlb_stack" ProductionListenerArn)
-test_listener=$(stack_output "$nlb_stack" TestListenerArn)
-printf 'Production listener: %s\nTest listener: %s\n' "$listener" "$test_listener"
-ecs_result=0
-create_stack ECS "$ecs_stack" "$ecs_template" || ecs_result=$?
-log_ecs_deployment "$ecs_stack"
-if (( ecs_result != 0 )); then
-  exit "$ecs_result"
+  sed -e "s|^          Image:.*|          Image: $image|" \
+    -e '/^      ContainerDefinitions:/i\      ExecutionRoleArn: arn:aws:iam::798452926315:role/ecsTaskExecutionRole' \
+    "$ecs_template" > "$destination"
+  grep -Fq "Image: $image" "$destination"
+  grep -q '^      ExecutionRoleArn:' "$destination"
+}
+
+if [[ "$phase" == update ]]; then
+  [[ "${PREPARED_STACK_SUFFIX:-}" =~ ^[0-9]{14}$ ]]
+  ecs_stack="$stack_prefix-ecs-$PREPARED_STACK_SUFFIX"
+  nlb_stack="$stack_prefix-nlb-$PREPARED_STACK_SUFFIX"
+  ecs_status=$(cf describe-stacks --stack-name "$ecs_stack" --query 'Stacks[0].StackStatus' --output text)
+  nlb_status=$(cf describe-stacks --stack-name "$nlb_stack" --query 'Stacks[0].StackStatus' --output text)
+  [[ "$ecs_status" =~ ^(CREATE_COMPLETE|UPDATE_COMPLETE|UPDATE_ROLLBACK_COMPLETE)$ && "$nlb_status" == CREATE_COMPLETE ]]
+else
+  if [[ "$phase" == prepare ]]; then
+    render_ecs_template "$FIXCONTENA_BLUE_IMAGE" "$state_dir/ECS-blue.yaml"
+    ecs_template="$state_dir/ECS-blue.yaml"
+  fi
+  printf 'ECS TestListenerRule enabled: %s\n' "${TEST_LISTENER:-false}" | tee -a "$GITHUB_STEP_SUMMARY"
+  create_stack NLB "$nlb_stack" .github/workflows/cfnFIX/NLB.yaml
+  ecs_result=0
+  create_stack ECS "$ecs_stack" "$ecs_template" || ecs_result=$?
+  log_ecs_deployment "$ecs_stack"
+  if (( ecs_result != 0 )); then
+    exit "$ecs_result"
+  fi
 fi
 
+listener=$(stack_output "$nlb_stack" ProductionListenerArn)
 cluster=$(stack_output "$ecs_stack" ClusterName)
 service=$(stack_output "$ecs_stack" ServiceName)
 dns=$(stack_output "$nlb_stack" DnsName)
@@ -164,8 +173,25 @@ verify_service() {
    "$desired" =~ ^[1-9][0-9]*$ && "$running" == "$desired" && "$healthy" == "$desired" ]]
 }
 
-verify_service '初回デプロイ'
-if [[ "$stack_prefix" != eiei-mun-fc ]]; then exit 0; fi
+if [[ "$phase" != update ]]; then
+  verify_service '初回デプロイ'
+  if [[ "$phase" == prepare ]]; then
+    printf '\n再利用するスタック識別子: `%s`\n' "$STACK_TIMESTAMP" >> "$GITHUB_STEP_SUMMARY"
+  fi
+  exit 0
+fi
+
+verify_service '更新前'
+current_task=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
+  --query 'services[0].taskDefinition' --output text)
+current_image=$(aws ecs describe-task-definition --task-definition "$current_task" \
+  --query "taskDefinition.containerDefinitions[?name=='web'].image | [0]" --output text)
+[[ "$current_image" =~ $image_pattern && "$FIXCONTENA_GREEN_IMAGE" =~ $image_pattern ]]
+if [[ "$current_image" == "$FIXCONTENA_GREEN_IMAGE" ]]; then
+  printf 'unchanged=true\n' >> "$GITHUB_OUTPUT"
+  exit 0
+fi
+render_ecs_template "$FIXCONTENA_GREEN_IMAGE" "$state_dir/ECS-green.yaml"
 
 blue_target_group=$target_group
 blue_deployment=$(aws ecs list-service-deployments --cluster "$cluster" --service "$service" \
@@ -176,6 +202,14 @@ change_set=$(cf create-change-set --stack-name "$ecs_stack" --change-set-type UP
   --template-body "file://$state_dir/ECS-green.yaml" --query Id --output text)
 if ! timeout 300 aws cloudformation wait change-set-create-complete --change-set-name "$change_set"; then
   cf describe-change-set --change-set-name "$change_set" --query '{Status:Status,Reason:StatusReason}' || true
+  exit 1
+fi
+# Application releases can update only the task definition and its ECS service.
+changes=$(cf describe-change-set --change-set-name "$change_set" --query 'Changes[].ResourceChange' --output json)
+if ! jq -e 'length > 0 and all(.[]; .Action == "Modify" and
+    (.LogicalResourceId == "TaskDefinition" or
+     (.LogicalResourceId == "Service" and .Replacement == "False")))' <<< "$changes" >/dev/null; then
+  printf '%s\n' "$changes" >&2
   exit 1
 fi
 cf execute-change-set --change-set-name "$change_set"
@@ -210,3 +244,4 @@ aws ecs describe-task-definition --task-definition "$task_definition_arn" \
   --query taskDefinition --output json |
   jq -e '.containerDefinitions |= map(del(.environment, .environmentFiles, .secrets, .repositoryCredentials, .logConfiguration.secretOptions))' \
   > "$RUNNER_TEMP/fixcontena-task-definition.json"
+printf 'unchanged=false\n' >> "$GITHUB_OUTPUT"
