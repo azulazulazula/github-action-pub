@@ -21,7 +21,7 @@ jobs:
       AWS_ACCOUNT_ID: "798452926315"
       AWS_ROLE_NAME: ra-men-role
       ECR_REPOSITORY: hello-nginx
-      DOCKERFILE_PATH: docker/ecr-test2/Dockerfile
+      DOCKERFILE_PATH: docker/ecr-test3/Dockerfile
     steps:
       - name: Dockerfile とビルド資材を取得
         uses: actions/checkout@v7.0.1
