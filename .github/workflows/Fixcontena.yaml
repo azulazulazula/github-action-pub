@@ -26,7 +26,7 @@ jobs:
     if: github.ref == 'refs/heads/main' && !inputs.notification_test
     runs-on: ubuntu-latest
     environment: dev
-    timeout-minutes: 110
+    timeout-minutes: 75
     permissions:
       contents: read
       id-token: write
@@ -54,21 +54,15 @@ jobs:
           FIXCONTENA_BLUE_IMAGE: ${{ steps.images.outputs.blue }}
           FIXCONTENA_GREEN_IMAGE: ${{ steps.images.outputs.green }}
         run: bash .github/scriptFIX/deploy-fixdepoy-ecs.sh
-      - name: 後片付け用の AWS 認証を更新
-        id: cleanup_auth
-        if: ${{ always() && steps.images.outcome == 'success' && steps.images.outputs.green != steps.images.outputs.blue }}
-        uses: aws-actions/configure-aws-credentials@v6.3.0
+      - name: 削除用にスタック ID を保存
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
         with:
-          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
-          aws-region: ${{ env.AWS_REGION }}
-          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
-          unset-current-credentials: true
-      - name: 今回の ECS と NLB を削除
-        if: ${{ always() && steps.cleanup_auth.outcome == 'success' }}
-        timeout-minutes: 25
-        env:
-          FIXCONTENA_BLUE_IMAGE: ${{ steps.images.outputs.blue }}
-        run: bash .github/scriptFIX/deploy-fixdepoy-ecs.sh cleanup
+          name: ecs-stacks-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fixdepoy-ecs-${{ github.run_id }}-${{ github.run_attempt }}/ECS
+            ${{ runner.temp }}/fixdepoy-ecs-${{ github.run_id }}-${{ github.run_attempt }}/NLB
+          if-no-files-found: ignore
       - name: 成功イメージを次回の Blue として記録
         if: steps.images.outputs.green != steps.images.outputs.blue
         env:

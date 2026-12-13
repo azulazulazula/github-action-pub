@@ -1,0 +1,40 @@
+name: Fixcontena preparation
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: fixdepoy-ecs-deployment
+  cancel-in-progress: false
+
+jobs:
+  run:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 10
+    env:
+      AWS_ACCOUNT_ID: "798452926315"
+      AWS_REGION: ap-south-1
+      ECR_REPOSITORY: eiei-mun-fixcontena
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: arn:aws:iam::798452926315:role/ra-men-role
+          aws-region: ap-south-1
+          allowed-account-ids: "798452926315"
+      - name: 既存 VPC とサブネットを確認して ECR を準備
+        shell: bash
+        run: |
+          set -euo pipefail
+          vpc=$(aws ec2 describe-subnets --subnet-ids subnet-0c4b5a722c31cdb96 \
+            --query "Subnets[?State=='available'].VpcId | [0]" --output text)
+          [[ "$vpc" == vpc-064e752b27fca128b ]]
+          bash .github/scriptFIX/fixcontena-images.sh prepare

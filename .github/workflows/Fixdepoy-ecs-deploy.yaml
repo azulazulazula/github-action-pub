@@ -21,7 +21,7 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: dev
-    timeout-minutes: 65
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -37,7 +37,12 @@ jobs:
         env:
           TEST_LISTENER: ${{ inputs.test_listener }}
         run: bash .github/scriptFIX/deploy-fixdepoy-ecs.sh
-      - name: 今回の ECS と NLB を削除
-        if: always()
-        timeout-minutes: 25
-        run: bash .github/scriptFIX/deploy-fixdepoy-ecs.sh cleanup
+      - name: 削除用にスタック ID を保存
+        if: ${{ always() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: ecs-stacks-${{ github.run_attempt }}
+          path: |
+            ${{ runner.temp }}/fixdepoy-ecs-${{ github.run_id }}-${{ github.run_attempt }}/ECS
+            ${{ runner.temp }}/fixdepoy-ecs-${{ github.run_id }}-${{ github.run_attempt }}/NLB
+          if-no-files-found: ignore
