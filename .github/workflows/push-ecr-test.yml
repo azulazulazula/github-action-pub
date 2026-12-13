@@ -19,6 +19,7 @@ jobs:
       AWS_ACCOUNT_ID: "798452926315"
       AWS_ROLE_NAME: ra-men-role
       ECR_REPOSITORY: testnamespace/mytest1
+      DOCKERFILE_PATH: docker/ecr-test/Dockerfile
     steps:
       - name: Dockerfile とビルド資材を取得
         uses: actions/checkout@v7.0.1
@@ -32,7 +33,9 @@ jobs:
           tag="gha-${GITHUB_RUN_ID}-${GITHUB_RUN_ATTEMPT}"
           registry="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
           image="$registry/$ECR_REPOSITORY:$tag"
-          docker build --platform linux/amd64 --provenance=false --sbom=false --tag "$image" docker/ecr-test
+          build_context=$(dirname -- "$DOCKERFILE_PATH")
+          docker build --platform linux/amd64 --provenance=false --sbom=false \
+            --file "$DOCKERFILE_PATH" --tag "$image" "$build_context"
           printf 'ECR_REGISTRY=%s\nIMAGE_TAG=%s\nIMAGE_URI=%s\n' "$registry" "$tag" "$image" >> "$GITHUB_ENV"
 
       - name: OIDC で AWS に認証
