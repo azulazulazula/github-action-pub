@@ -1,0 +1,70 @@
+{
+  "taskDefinitionArn": "arn:aws:ecs:ap-south-1:798452926315:task-definition/eiei-mun-fc-ecs-20261213093520:4",
+  "containerDefinitions": [
+    {
+      "name": "web",
+      "image": "798452926315.dkr.ecr.ap-south-1.amazonaws.com/eiei-mun-ecr@sha256:638a6cabcb7fcd2c2f43d0212b2ca05cd8f28004012f784ff6ff531ca6a3d40d",
+      "cpu": 0,
+      "links": [],
+      "portMappings": [
+        {
+          "containerPort": 80,
+          "hostPort": 80,
+          "protocol": "tcp"
+        }
+      ],
+      "essential": true,
+      "entryPoint": [],
+      "command": [],
+      "mountPoints": [],
+      "volumesFrom": [],
+      "dnsServers": [],
+      "dnsSearchDomains": [],
+      "extraHosts": [],
+      "dockerSecurityOptions": [],
+      "dockerLabels": {},
+      "ulimits": [],
+      "systemControls": [],
+      "credentialSpecs": []
+    }
+  ],
+  "family": "eiei-mun-fc-ecs-20261213093520",
+  "executionRoleArn": "arn:aws:iam::798452926315:role/ecsTaskExecutionRole",
+  "networkMode": "awsvpc",
+  "revision": 4,
+  "volumes": [],
+  "status": "ACTIVE",
+  "requiresAttributes": [
+    {
+      "name": "com.amazonaws.ecs.capability.ecr-auth"
+    },
+    {
+      "name": "com.amazonaws.ecs.capability.docker-remote-api.1.17"
+    },
+    {
+      "name": "com.amazonaws.ecs.capability.docker-remote-api.1.21"
+    },
+    {
+      "name": "ecs.capability.execution-role-ecr-pull"
+    },
+    {
+      "name": "com.amazonaws.ecs.capability.docker-remote-api.1.18"
+    },
+    {
+      "name": "ecs.capability.task-eni"
+    }
+  ],
+  "placementConstraints": [],
+  "compatibilities": [
+    "EC2",
+    "MANAGED_INSTANCES",
+    "FARGATE"
+  ],
+  "requiresCompatibilities": [
+    "FARGATE"
+  ],
+  "cpu": "256",
+  "memory": "512",
+  "registeredAt": "2026-12-13T10:44:57.635000+00:00",
+  "registeredBy": "arn:aws:sts::798452926315:assumed-role/eiei-mun-fixcontena-deploy/GitHubActions"
+}
