@@ -4,12 +4,9 @@ on:
   workflow_dispatch:
     inputs:
       prepared_stack_suffix:
-        description: 準備サマリーのスタック識別子（通知テスト時は不要）
+        description: 準備サマリーのスタック識別子
         type: string
-      notification_test:
-        description: Slack 通知だけをテストする
-        type: boolean
-        default: false
+        required: true
 
 permissions:
   contents: read
@@ -26,7 +23,7 @@ env:
 
 jobs:
   release:
-    if: github.ref == 'refs/heads/main' && !inputs.notification_test
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: dev
     timeout-minutes: 75
@@ -79,78 +76,3 @@ jobs:
           name: fixcontena-task-definition
           path: ${{ runner.temp }}/fixcontena-task-definition.json
           if-no-files-found: error
-    outputs:
-      unchanged: ${{ steps.deployment.outputs.unchanged }}
-      rollback: ${{ steps.deployment.outputs.rollback }}
-
-  publish-task-definition:
-    name: タスク定義を GitHub にプッシュ
-    needs: release
-    if: needs.release.outputs.unchanged == 'false'
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - name: タスク定義の保存用にリポジトリをチェックアウト
-        uses: actions/checkout@v7.0.1
-      - uses: actions/download-artifact@v8
-        with:
-          name: fixcontena-task-definition
-          path: ${{ runner.temp }}
-      - name: タスク定義を専用ブランチにプッシュ
-        run: |
-          set -euo pipefail
-          branch=fixcontena-task-definitions
-          if git ls-remote --exit-code --heads origin "refs/heads/$branch" > /dev/null; then
-            git fetch --no-tags origin "refs/heads/$branch"
-            git switch -c "$branch" FETCH_HEAD
-          else
-            [[ $? == 2 ]]
-            git switch --orphan "$branch"
-          fi
-          path="task-definitions/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT.json"
-          mkdir -p task-definitions
-          cp "$RUNNER_TEMP/fixcontena-task-definition.json" "$path"
-          git add -- "$path"
-          if ! git diff --cached --quiet; then
-            git -c user.name='github-actions[bot]' \
-              -c user.email='41898282+github-actions[bot]@users.noreply.github.com' \
-              commit -m "Save Fixcontena task definition for $GITHUB_RUN_ID/$GITHUB_RUN_ATTEMPT"
-            git push origin "HEAD:refs/heads/$branch"
-          fi
-          printf 'タスク定義: %s/%s/blob/%s/%s\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$branch" "$path" >> "$GITHUB_STEP_SUMMARY"
-
-  report:
-    if: ${{ always() && github.ref == 'refs/heads/main' }}
-    needs: [release, publish-task-definition]
-    runs-on: ubuntu-latest
-    steps:
-      - name: 結果を記録して設定済みの通知先に送信
-        env:
-          NOTIFICATION_TEST: ${{ inputs.notification_test }}
-          RELEASE_RESULT: ${{ needs.release.result }}
-          PUBLISH_RESULT: ${{ needs.publish-task-definition.result }}
-          UNCHANGED: ${{ needs.release.outputs.unchanged }}
-          ROLLBACK: ${{ needs.release.outputs.rollback }}
-          SLACK_WEBHOOK: ${{ secrets.FIXDEPOY_FROM_GITHUB_WEBHOOK_URL }}
-        run: |
-          set -euo pipefail
-          case "$NOTIFICATION_TEST:$RELEASE_RESULT:$UNCHANGED:$ROLLBACK" in
-            true:*) status='通知テスト' ;;
-            false:success:true:*) status='成功（変更なし）' ;;
-            false:success:*) status='成功' ;;
-            false:cancelled:*) status='❌ キャンセル' ;;
-            false:failure:*:UPDATE_ROLLBACK_COMPLETE) status='❌ 失敗（ロールバック済み）' ;;
-            *) status='❌ 失敗' ;;
-          esac
-          if [[ "$RELEASE_RESULT" == success && "$PUBLISH_RESULT" == failure ]]; then
-            status='❌ 失敗（タスク定義の GitHub 保存）'
-          fi
-          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
-          printf '## Fixcontena %s\n\n%s\n' "$status" "$url" >> "$GITHUB_STEP_SUMMARY"
-          if [[ -z "$SLACK_WEBHOOK" ]]; then
-            echo "::error::Slack 通知用の Secret FIXDEPOY_FROM_GITHUB_WEBHOOK_URL が未設定です"
-            exit 1
-          fi
-          jq -n --arg text "Fixcontena $status"$'\n'"$url" '{text:$text,unfurl_links:false}' |
-            curl --fail --silent --show-error --max-time 15 -H 'Content-Type: application/json' --data-binary @- "$SLACK_WEBHOOK"
