@@ -69,10 +69,3 @@ jobs:
         env:
           FIXCONTENA_GREEN_IMAGE: ${{ steps.images.outputs.green }}
         run: bash .github/scriptFIX/fixcontena-images.sh promote
-      - name: Green のタスク定義をアーティファクトに保存
-        if: steps.deployment.outputs.unchanged == 'false'
-        uses: actions/upload-artifact@v7
-        with:
-          name: fixcontena-task-definition
-          path: ${{ runner.temp }}/fixcontena-task-definition.json
-          if-no-files-found: error
