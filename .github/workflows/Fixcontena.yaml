@@ -56,16 +56,179 @@ jobs:
       - name: HTTP アプリをビルドして ECR にプッシュ
         id: images
         timeout-minutes: 10
-        run: bash .github/scriptFIX/fixcontena-images.sh build
+        shell: bash
+        run: |
+          set -euo pipefail
+          export AWS_PAGER=""
+
+          registry="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com"
+          uri="$registry/$ECR_REPOSITORY"
+          suffix="$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+
+          image_digest() {
+            aws ecr describe-images --repository-name "$ECR_REPOSITORY" \
+              --image-ids "imageTag=$1" --query 'imageDetails[0].imageDigest' --output text
+          }
+
+          build_image() {
+            # Use one platform manifest so the ECR digest is also the ECS task digest.
+            docker build --platform linux/amd64 --provenance=false --sbom=false \
+              --build-arg "APP_VERSION=$2" -t "$uri:$1" docker/fixcontena
+          }
+
+          aws ecr get-login-password | docker login --username AWS --password-stdin "$registry"
+
+          tag="candidate-$GITHUB_SHA-$suffix"
+          build_image "$tag" "$GITHUB_SHA"
+          container=$(docker run -d -p 127.0.0.1::80/tcp "$uri:$tag")
+          trap 'docker rm -f "$container" >/dev/null; docker logout "$registry" >/dev/null' EXIT
+          address=$(docker port "$container" 80/tcp)
+          [[ "$(curl --fail --silent --show-error --retry 8 --retry-connrefused --max-time 5 "http://$address/healthz")" == ok ]]
+          [[ "$(curl --fail --silent --show-error --max-time 5 "http://$address/")" == "Fixcontena $GITHUB_SHA" ]]
+          docker push "$uri:$tag"
+          green=$(image_digest "$tag")
+          [[ "$green" =~ ^sha256:[a-f0-9]{64}$ ]]
+          printf 'green=%s@%s\n' "$uri" "$green" >> "$GITHUB_OUTPUT"
       - name: 準備済み ECS サービスを Green に切り替える
-        id: deployment
         timeout-minutes: 38
         env:
           PREPARED_STACK_SUFFIX: ${{ inputs.prepared_stack_suffix }}
           FIXCONTENA_GREEN_IMAGE: ${{ steps.images.outputs.green }}
-        run: bash .github/scriptFIX/deploy-fixdepoy-ecs.sh update
-      - name: 成功イメージを次回の Blue として記録
-        if: steps.deployment.outputs.unchanged == 'false'
-        env:
-          FIXCONTENA_GREEN_IMAGE: ${{ steps.images.outputs.green }}
-        run: bash .github/scriptFIX/fixcontena-images.sh promote
+        shell: bash
+        run: |
+          set -euo pipefail
+          export AWS_PAGER=""
+
+          state_dir="$RUNNER_TEMP/fixdepoy-ecs-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          mkdir "$state_dir"
+          STACK_TIMESTAMP=$(date -u +%Y%m%d%H%M%S)
+          ecs_template=.github/workflows/cfnFIX/ECS.yaml
+
+          [[ "$PREPARED_STACK_SUFFIX" =~ ^[0-9]{14}$ ]]
+          ecs_stack="eiei-mun-fc-ecs-$PREPARED_STACK_SUFFIX"
+          nlb_stack="eiei-mun-fc-nlb-$PREPARED_STACK_SUFFIX"
+
+          cf() {
+            aws cloudformation "$@"
+          }
+
+          stack_output() {
+            cf describe-stacks --stack-name "$1" --query "Stacks[0].Outputs[?OutputKey=='$2'].OutputValue | [0]" --output text
+          }
+
+          log_ecs_deployment() {
+            local stack=$1 deployment
+            aws ecs describe-services --cluster "$stack" --services "$stack" \
+              --query 'services[0].{LoadBalancers:loadBalancers,Events:events[:10].[createdAt,message]}' || true
+            if deployment=$(aws ecs list-service-deployments --cluster "$stack" --service "$stack" \
+              --query 'serviceDeployments[0].serviceDeploymentArn' --output text) &&
+              [[ -n "$deployment" && "$deployment" != None ]]; then
+              aws ecs describe-service-deployments --service-deployment-arns "$deployment" \
+                --query 'serviceDeployments[0].{Arn:serviceDeploymentArn,Started:startedAt,Finished:finishedAt,Stage:lifecycleStage,Status:status,Reason:statusReason}' || true
+            fi
+          }
+
+          image_pattern='^798452926315\.dkr\.ecr\.ap-south-1\.amazonaws\.com/eiei-mun-ecr@sha256:[a-f0-9]{64}$'
+          render_ecs_template() {
+            local image=$1 destination=$2
+            [[ "$image" =~ $image_pattern ]]
+            [[ $(grep -c '^[[:space:]]*Image:' "$ecs_template") == 1 ]]
+            [[ $(grep -c '^[[:space:]]*ContainerDefinitions:' "$ecs_template") == 1 ]]
+            sed -e "s|^          Image:.*|          Image: $image|" \
+              -e '/^      ContainerDefinitions:/i\      ExecutionRoleArn: arn:aws:iam::798452926315:role/ecsTaskExecutionRole' \
+              "$ecs_template" > "$destination"
+            grep -Fq "Image: $image" "$destination"
+            grep -q '^      ExecutionRoleArn:' "$destination"
+          }
+
+          listener=$(stack_output "$nlb_stack" ProductionListenerArn)
+          cluster=$(stack_output "$ecs_stack" ClusterName)
+          service=$(stack_output "$ecs_stack" ServiceName)
+          dns=$(stack_output "$nlb_stack" DnsName)
+
+          verify_service() {
+            local service_status state desired running pending strategy healthy
+            service_status=$(
+              aws ecs describe-services --cluster "$cluster" --services "$service" \
+                --query 'services[0].[status,desiredCount,runningCount,pendingCount,deploymentConfiguration.strategy]' --output text
+            )
+            read -r state desired running pending strategy <<< "$service_status"
+            target_group=$(aws elbv2 describe-listeners --listener-arns "$listener" --output json |
+              jq -er '
+                .Listeners[0].DefaultActions[] | select(.Type == "forward") |
+                if .ForwardConfig then
+                  [.ForwardConfig.TargetGroups[] | select((.Weight // 1) > 0) | .TargetGroupArn] |
+                  if length == 1 then .[0] else error("expected one active target group") end
+                else .TargetGroupArn end')
+            healthy=$(aws elbv2 describe-target-health --target-group-arn "$target_group" \
+              --query "length(TargetHealthDescriptions[?TargetHealth.State=='healthy'])" --output text)
+
+            {
+              printf '\n## NLB / ECS %s\n\n' "$1"
+              printf -- '- NLB: `%s`\n- ECS: `%s`\n' "$nlb_stack" "$ecs_stack"
+              printf -- '- ECS: %s, %s/%s running, %s pending, strategy %s\n' "$state" "$running" "$desired" "$pending" "$strategy"
+              printf -- '- NLB production target group: %s healthy, `%s`\n' "$healthy" "$dns"
+            } | tee -a "$GITHUB_STEP_SUMMARY"
+
+            [[ "$state" == ACTIVE && "$strategy" == BLUE_GREEN && "$pending" == 0 &&
+             "$desired" =~ ^[1-9][0-9]*$ && "$running" == "$desired" && "$healthy" == "$desired" ]]
+          }
+
+          verify_service '更新前'
+          current_task=$(aws ecs describe-services --cluster "$cluster" --services "$service" \
+            --query 'services[0].taskDefinition' --output text)
+          current_image=$(aws ecs describe-task-definition --task-definition "$current_task" \
+            --query "taskDefinition.containerDefinitions[?name=='web'].image | [0]" --output text)
+          [[ "$current_image" =~ $image_pattern && "$FIXCONTENA_GREEN_IMAGE" =~ $image_pattern ]]
+          printf '更新前の ECS イメージ: `%s`\n' "$current_image" >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$current_image" == "$FIXCONTENA_GREEN_IMAGE" ]]; then
+            printf '稼働中のイメージと候補が一致しています。\n' >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          render_ecs_template "$FIXCONTENA_GREEN_IMAGE" "$state_dir/ECS-green.yaml"
+
+          blue_target_group=$target_group
+          blue_deployment=$(aws ecs list-service-deployments --cluster "$cluster" --service "$service" \
+            --query 'serviceDeployments[0].serviceDeploymentArn' --output text)
+          [[ "$blue_deployment" == arn:* ]]
+          change_set=$(cf create-change-set --stack-name "$ecs_stack" --change-set-type UPDATE \
+            --change-set-name "cs-${STACK_TIMESTAMP:0:8}-$(openssl rand -hex 4)" --capabilities CAPABILITY_NAMED_IAM \
+            --template-body "file://$state_dir/ECS-green.yaml" --query Id --output text)
+          if ! timeout 300 aws cloudformation wait change-set-create-complete --change-set-name "$change_set"; then
+            cf describe-change-set --change-set-name "$change_set" --query '{Status:Status,Reason:StatusReason}' || true
+            exit 1
+          fi
+          # Application releases can update only the task definition and its ECS service.
+          changes=$(cf describe-change-set --change-set-name "$change_set" --query 'Changes[].ResourceChange' --output json)
+          if ! jq -e 'length > 0 and all(.[]; .Action == "Modify" and
+              (.LogicalResourceId == "TaskDefinition" or
+               (.LogicalResourceId == "Service" and .Replacement == "False")))' <<< "$changes" >/dev/null; then
+            printf '%s\n' "$changes" >&2
+            exit 1
+          fi
+          cf execute-change-set --change-set-name "$change_set"
+          if ! timeout 1500 aws cloudformation wait stack-update-complete --stack-name "$ecs_stack"; then
+            log_ecs_deployment "$ecs_stack"
+            status=$(cf describe-stacks --stack-name "$ecs_stack" --query 'Stacks[0].StackStatus' --output text) || status=UNKNOWN
+            printf 'rollback=%s\n' "$status" >> "$GITHUB_OUTPUT"
+            cf describe-stack-events --stack-name "$ecs_stack" --no-paginate \
+              --query "StackEvents[?ResourceStatus=='UPDATE_FAILED'].[Timestamp,LogicalResourceId,ResourceStatusReason]" || true
+            exit 1
+          fi
+          green_deployment=$(aws ecs list-service-deployments --cluster "$cluster" --service "$service" \
+            --query 'serviceDeployments[0].serviceDeploymentArn' --output text)
+          [[ "$green_deployment" == arn:* && "$green_deployment" != "$blue_deployment" ]]
+          deployment_status=$(aws ecs describe-service-deployments --service-deployment-arns "$green_deployment" \
+            --query 'serviceDeployments[0].status' --output text)
+          printf 'Green deployment: %s (%s)\n' "$green_deployment" "$deployment_status" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$deployment_status" == SUCCESSFUL ]]
+          verify_service 'Green 切り替え後'
+          [[ "$target_group" != "$blue_target_group" ]]
+          task_list=$(aws ecs list-tasks --cluster "$cluster" --service-name "$service" \
+            --desired-status RUNNING --query taskArns --output text)
+          read -r -a tasks <<< "$task_list"
+          [[ "${#tasks[@]}" -eq 1 && "${tasks[0]}" == arn:* ]]
+          running_digest=$(aws ecs describe-tasks --cluster "$cluster" --tasks "${tasks[@]}" \
+            --query "tasks[0].containers[?name=='web'].imageDigest | [0]" --output text)
+          [[ "$running_digest" == "${FIXCONTENA_GREEN_IMAGE##*@}" ]]
+          printf 'Green image digest: %s\n' "$running_digest" | tee -a "$GITHUB_STEP_SUMMARY"
