@@ -2,16 +2,12 @@ name: ECS B/G 再デプロイ（現行タスク定義）
 
 on:
   workflow_dispatch:
-    inputs:
-      ecs_name_suffix:
-        description: 対象 ECS クラスター名とサービス名に共通する末尾14桁
-        type: string
-        required: true
 
 permissions:
   id-token: write
 
 concurrency:
+  # Share the deployment lock with the preparation, deploy, and cleanup workflows.
   group: fixdepoy-ecs-deployment
   cancel-in-progress: false
 
@@ -20,6 +16,8 @@ env:
   AWS_ACCOUNT_ID: "798452926315"
   IAM_ROLE_ARN: arn:aws:iam::798452926315:role/eiei-mun-fixcontena-deploy
   AWS_PAGER: ""
+  ECS_CLUSTER_NAME: ${{ vars.ECS_CLUSTER_NAME }}
+  ECS_SERVICE_NAME: ${{ vars.ECS_SERVICE_NAME }}
 
 jobs:
   redeploy:
@@ -37,23 +35,19 @@ jobs:
 
       - name: 現行タスク定義で B/G を開始し、成否を確認
         shell: bash
-        env:
-          ECS_NAME_SUFFIX: ${{ inputs.ecs_name_suffix }}
         run: |
           set -euo pipefail
           TMP_LOG=$(mktemp "$RUNNER_TEMP/ecs-native-blue-green-force-deploy.XXXXXX.log")
           printf 'AWS CLI ログ: %s\n' "$TMP_LOG"
 
-          if [[ ! "$ECS_NAME_SUFFIX" =~ ^[0-9]{14}$ ]]; then
-            echo "::error::ECS クラスター名とサービス名の末尾を数字14桁で指定してください"
+          if [[ -z "$ECS_CLUSTER_NAME" || -z "$ECS_SERVICE_NAME" ]]; then
+            echo "::error::ECS_CLUSTER_NAME と ECS_SERVICE_NAME を Actions のリポジトリ変数に設定してください"
             exit 1
           fi
 
-          ecs_cluster_name="eiei-mun-fc-ecs-$ECS_NAME_SUFFIX"
-          ecs_service_name="$ecs_cluster_name"
           # 標準エラーはログへ直接追記し、変数には標準出力だけを入れる。
           aws_status=0
-          current=$(aws ecs describe-services --cluster "$ecs_cluster_name" --services "$ecs_service_name" --output json 2>>"$TMP_LOG") || aws_status=$?
+          current=$(aws ecs describe-services --cluster "$ECS_CLUSTER_NAME" --services "$ECS_SERVICE_NAME" --output json 2>>"$TMP_LOG") || aws_status=$?
           printf '%s\n' "$current" | tee -a "$TMP_LOG" >/dev/null
           if (( aws_status != 0 )); then exit "$aws_status"; fi
           if ! task_definition=$(jq -er '.services[0].taskDefinition | strings | select(startswith("arn:"))' <<< "$current"); then
@@ -64,7 +58,7 @@ jobs:
           cutoff=$(date -u -d '2 minutes ago' +%FT%TZ)
           list_deployments() {
             aws_status=0
-            deployments=$(aws ecs list-service-deployments --cluster "$ecs_cluster_name" --service "$ecs_service_name" "$@" --output json 2>>"$TMP_LOG") || aws_status=$?
+            deployments=$(aws ecs list-service-deployments --cluster "$ECS_CLUSTER_NAME" --service "$ECS_SERVICE_NAME" "$@" --output json 2>>"$TMP_LOG") || aws_status=$?
             printf '%s\n' "$deployments" | tee -a "$TMP_LOG" || return
             return "$aws_status"
           }
@@ -77,7 +71,7 @@ jobs:
           previous=$(list_deployments --created-at "after=$cutoff" |
             jq -c '[.serviceDeployments[].serviceDeploymentArn]')
           aws_status=0
-          update_result=$(aws ecs update-service --cluster "$ecs_cluster_name" --service "$ecs_service_name" --force-new-deployment 2>>"$TMP_LOG") || aws_status=$?
+          update_result=$(aws ecs update-service --cluster "$ECS_CLUSTER_NAME" --service "$ECS_SERVICE_NAME" --force-new-deployment 2>>"$TMP_LOG") || aws_status=$?
           printf '%s\n' "$update_result" | tee -a "$TMP_LOG" >/dev/null
           if (( aws_status != 0 )); then exit "$aws_status"; fi
 
@@ -90,6 +84,7 @@ jobs:
                   [.serviceDeployments[].serviceDeploymentArn
                    | select(. as $arn | $previous | index($arn) | not)]
                 ')
+              # This lock only covers GitHub workflows using the same group.
               if jq -e 'length > 1' <<< "$candidates" >/dev/null; then
                 echo "::error::新しいデプロイが複数あり、今回のデプロイを一意に特定できません"
                 exit 1
@@ -112,8 +107,11 @@ jobs:
               SUCCESSFUL|STOPPED|ROLLBACK_SUCCESSFUL|ROLLBACK_FAILED)
                 printf 'ECS deployment: `%s`\n\nTask definition: `%s`\n\nStatus: `%s`\n' \
                   "$deployment_arn" "$task_definition" "$status" >> "$GITHUB_STEP_SUMMARY"
-                [[ "$status" == SUCCESSFUL ]]
-                exit 0
+                if [[ "$status" == SUCCESSFUL ]]; then
+                  exit 0
+                fi
+                echo "::error::ECS デプロイが成功しませんでした（$status）"
+                exit 1
                 ;;
             esac
             sleep 15
