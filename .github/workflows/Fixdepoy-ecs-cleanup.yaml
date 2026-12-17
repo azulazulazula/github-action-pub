@@ -64,4 +64,33 @@ jobs:
       - name: ECS を削除してから NLB を削除
         env:
           STACK_PREFIX: ${{ steps.source.outputs.prefix }}
-        run: bash .github/scriptFIX/deploy-fixdepoy-ecs.sh cleanup "$RUNNER_TEMP/stack-ids" "$STACK_PREFIX"
+        shell: bash
+        run: |
+          set -euo pipefail
+          export AWS_PAGER=""
+          state_dir="$RUNNER_TEMP/stack-ids"
+          stack_prefix="$STACK_PREFIX"
+          [[ "$stack_prefix" == eiei-mun || "$stack_prefix" == eiei-mun-fc ]]
+
+          cf() {
+            aws cloudformation "$@"
+          }
+
+          for component in ECS NLB; do
+            file="$state_dir/$component"
+            [[ -s "$file" ]] || continue
+            stack_id=$(<"$file")
+            if [[ ! "$stack_id" =~ ^arn:aws:cloudformation:ap-south-1:798452926315:stack/$stack_prefix-${component,,}-[0-9]{14}/[a-zA-Z0-9-]+$ ]]; then
+              printf 'Unexpected stack ID for %s; stopping cleanup.\n' "$component" >&2
+              exit 1
+            fi
+            printf 'Deleting stack: %s\n' "$stack_id"
+            if ! cf delete-stack --stack-name "$stack_id" ||
+               ! timeout 660 aws cloudformation wait stack-delete-complete --stack-name "$stack_id"; then
+              cf describe-stack-events --stack-name "$stack_id" --no-paginate \
+                --query "StackEvents[?ResourceStatus=='DELETE_FAILED'].[LogicalResourceId,ResourceStatusReason]" || true
+              printf 'Cleanup incomplete: `%s`\n' "$stack_id" >> "$GITHUB_STEP_SUMMARY"
+              exit 1
+            fi
+            printf 'Deleted: `%s`\n' "$stack_id" >> "$GITHUB_STEP_SUMMARY"
+          done
