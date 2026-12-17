@@ -1,0 +1,174 @@
+name: ECS Native Blue/Green Deploy
+
+on:
+  workflow_dispatch:
+    inputs:
+      prepared_stack_suffix:
+        description: 準備ワークフローで作成した ECS スタックの14桁の識別子
+        type: string
+        required: true
+      image_uri:
+        description: eiei-mun-ecr のダイジェスト付きイメージ URI
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  id-token: write
+
+concurrency:
+  group: fixdepoy-ecs-deployment
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  AWS_ACCOUNT_ID: "798452926315"
+  IAM_ROLE_ARN: arn:aws:iam::798452926315:role/eiei-mun-fixcontena-deploy
+  CONTAINER_NAME: web
+  AWS_PAGER: ""
+
+jobs:
+  deploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: dev
+    timeout-minutes: 45
+    steps:
+      - name: AWS に OIDC で接続
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ env.IAM_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+
+      - name: 対象サービスと現行タスク定義を確認
+        id: current
+        shell: bash
+        env:
+          STACK_SUFFIX: ${{ inputs.prepared_stack_suffix }}
+          IMAGE_URI: ${{ inputs.image_uri }}
+        run: |
+          set -euo pipefail
+          if [[ ! "$STACK_SUFFIX" =~ ^[0-9]{14}$ ]]; then
+            echo "::error::スタック識別子は14桁で指定してください"
+            exit 1
+          fi
+          repository="$AWS_ACCOUNT_ID.dkr.ecr.$AWS_REGION.amazonaws.com/eiei-mun-ecr"
+          if [[ "$IMAGE_URI" != "$repository@"* || ! "${IMAGE_URI##*@}" =~ ^sha256:[a-f0-9]{64}$ ||
+                "$IMAGE_URI" != "$repository@${IMAGE_URI##*@}" ]]; then
+            echo "::error::eiei-mun-ecr のダイジェスト付き URI を指定してください"
+            exit 1
+          fi
+
+          cluster="eiei-mun-fc-ecs-$STACK_SUFFIX"
+          service="$cluster"
+          service_json=$(aws ecs describe-services --cluster "$cluster" --services "$service" --output json)
+          task_definition=$(jq -er '
+            .services[0] |
+            select(.status == "ACTIVE" and .deploymentController.type == "ECS" and
+                   .deploymentConfiguration.strategy == "BLUE_GREEN") |
+            .taskDefinition | select(type == "string" and startswith("arn:"))
+          ' <<< "$service_json") || { echo "::error::稼働中の ECS ネイティブ Blue/Green サービスが必要です"; exit 1; }
+
+          # Confirm the monitoring APIs are authorized before updating the service.
+          existing_revision=$(aws ecs list-service-deployments --cluster "$cluster" --service "$service" \
+            --no-paginate --max-results 1 --query 'serviceDeployments[0].targetServiceRevisionArn' --output text)
+          if [[ "$existing_revision" != arn:* ]]; then
+            echo "::error::準備済み ECS サービスのデプロイ履歴を確認できません"
+            exit 1
+          fi
+          aws ecs describe-service-revisions --service-revision-arns "$existing_revision" >/dev/null
+
+          aws ecs describe-task-definition --task-definition "$task_definition" \
+            --query taskDefinition --output json > current-def.json
+          jq -e --arg name "$CONTAINER_NAME" \
+            '[.containerDefinitions[] | select(.name == $name)] | length == 1' current-def.json >/dev/null
+          printf 'cluster=%s\nservice=%s\n' "$cluster" "$service" >> "$GITHUB_OUTPUT"
+
+      - name: タスク定義のイメージを差し替え
+        id: render
+        uses: aws-actions/amazon-ecs-render-task-definition@v1
+        with:
+          task-definition: current-def.json
+          container-name: ${{ env.CONTAINER_NAME }}
+          image: ${{ inputs.image_uri }}
+
+      - name: デプロイ照合の開始時刻を記録
+        id: scan
+        shell: bash
+        run: |
+          printf 'after=%s\n' "$(date -u -d '2 minutes ago' +%FT%TZ)" >> "$GITHUB_OUTPUT"
+
+      - name: ECS に新しいタスク定義を投入
+        id: deploy
+        uses: aws-actions/amazon-ecs-deploy-task-definition@v2
+        with:
+          task-definition: ${{ steps.render.outputs.task-definition }}
+          service: ${{ steps.current.outputs.service }}
+          cluster: ${{ steps.current.outputs.cluster }}
+          wait-for-service-stability: false
+
+      - name: 対象デプロイを照合して成否を待つ
+        shell: bash
+        timeout-minutes: 36
+        env:
+          ECS_CLUSTER: ${{ steps.current.outputs.cluster }}
+          ECS_SERVICE: ${{ steps.current.outputs.service }}
+          TARGET_TD_ARN: ${{ steps.deploy.outputs.task-definition-arn }}
+          CREATED_AFTER: ${{ steps.scan.outputs.after }}
+        run: |
+          set -euo pipefail
+          [[ "$TARGET_TD_ARN" == arn:aws:ecs:*:task-definition/* ]]
+          deadline=$((SECONDS + 35 * 60))
+          deployment_arn=""
+
+          while (( SECONDS < deadline )); do
+            if [[ -z "$deployment_arn" ]]; then
+              token=""
+              while :; do
+                page_args=(--no-paginate --max-results 20)
+                if [[ -n "$token" ]]; then
+                  page_args+=(--next-token "$token")
+                fi
+                page=$(aws ecs list-service-deployments --cluster "$ECS_CLUSTER" --service "$ECS_SERVICE" \
+                  --created-at "after=$CREATED_AFTER" "${page_args[@]}" --output json)
+                revisions=$(jq -r '[.serviceDeployments[]?.targetServiceRevisionArn | select(type == "string" and startswith("arn:"))] | unique[]' <<< "$page")
+                if [[ -n "$revisions" ]]; then
+                  mapfile -t revision_arns <<< "$revisions"
+                  revision_json=$(aws ecs describe-service-revisions --service-revision-arns "${revision_arns[@]}" --output json)
+                  deployment_arn=$(jq -r --arg td "$TARGET_TD_ARN" --argjson revisions "$revision_json" '
+                    [$revisions.serviceRevisions[]? | select(.taskDefinition == $td) | .serviceRevisionArn] as $matches
+                    | [.serviceDeployments[]?
+                       | select(.targetServiceRevisionArn as $arn | $matches | index($arn))]
+                    | sort_by(.createdAt) | last | .serviceDeploymentArn // empty
+                  ' <<< "$page")
+                fi
+                token=$(jq -r '.nextToken // empty' <<< "$page")
+                [[ -z "$deployment_arn" && -n "$token" ]] || break
+              done
+            fi
+
+            status=NOT_FOUND
+            if [[ -n "$deployment_arn" ]]; then
+              details=$(aws ecs describe-service-deployments --service-deployment-arns "$deployment_arn" --output json)
+              status=$(jq -r --arg arn "$deployment_arn" '
+                [.serviceDeployments[]? | select(.serviceDeploymentArn == $arn) | .status]
+                | first // "NOT_FOUND"
+              ' <<< "$details")
+            fi
+
+            printf '[%s] taskDefinition=%s deployment=%s status=%s\n' \
+              "$(date -u +%T)" "$TARGET_TD_ARN" "${deployment_arn:-未特定}" "$status"
+            case "$status" in
+              SUCCESSFUL|STOPPED|ROLLBACK_SUCCESSFUL|ROLLBACK_FAILED)
+                printf 'ECS deployment: `%s`\n\nTask definition: `%s`\n\nStatus: `%s`\n' \
+                  "$deployment_arn" "$TARGET_TD_ARN" "$status" >> "$GITHUB_STEP_SUMMARY"
+                [[ "$status" == SUCCESSFUL ]]
+                exit 0
+                ;;
+            esac
+            sleep 15
+          done
+
+          echo "::error::35分以内に対象デプロイの成否を確定できませんでした"
+          exit 1
