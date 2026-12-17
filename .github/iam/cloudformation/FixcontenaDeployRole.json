@@ -155,6 +155,15 @@
                   ]
                 },
                 {
+                  "Sid": "ReadEcsServiceRevisions",
+                  "Effect": "Allow",
+                  "Action": "ecs:DescribeServiceRevisions",
+                  "Resource": [
+                    "arn:aws:ecs:ap-south-1:798452926315:service/eiei-mun-fc-ecs-??????????????/eiei-mun-fc-ecs-??????????????",
+                    "arn:aws:ecs:ap-south-1:798452926315:service-revision/eiei-mun-fc-ecs-??????????????/eiei-mun-fc-ecs-??????????????/*"
+                  ]
+                },
+                {
                   "Sid": "ManageNamedInfrastructureRole",
                   "Effect": "Allow",
                   "Action": [
