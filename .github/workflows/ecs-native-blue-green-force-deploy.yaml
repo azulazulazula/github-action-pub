@@ -1,0 +1,110 @@
+name: ECS B/G 再デプロイ（現行タスク定義）
+
+on:
+  workflow_dispatch:
+
+permissions:
+  id-token: write
+
+concurrency:
+  group: ecs-blue-green-deployment
+  cancel-in-progress: false
+
+env:
+  AWS_REGION: ap-south-1
+  AWS_ACCOUNT_ID: "798452926315"
+  IAM_ROLE_ARN: arn:aws:iam::798452926315:role/eiei-mun-fixcontena-deploy
+  AWS_PAGER: ""
+  ECS_CLUSTER_NAME: ${{ vars.ECS_CLUSTER_NAME }}
+  ECS_SERVICE_NAME: ${{ vars.ECS_SERVICE_NAME }}
+
+jobs:
+  redeploy:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    environment: dev
+    concurrency:
+      # Shared with the existing preparation, deployment, and cleanup workflows.
+      group: fixdepoy-ecs-deployment
+      cancel-in-progress: false
+    timeout-minutes: 45
+    steps:
+      - name: AWS に OIDC で接続
+        uses: aws-actions/configure-aws-credentials@v6.3.0
+        with:
+          role-to-assume: ${{ env.IAM_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
+          allowed-account-ids: ${{ env.AWS_ACCOUNT_ID }}
+
+      - name: 現行タスク定義で B/G を開始し、成否を確認
+        shell: bash
+        run: |
+          set -euo pipefail
+          TMP_LOG=$(mktemp "$RUNNER_TEMP/ecs-native-blue-green-force-deploy.XXXXXX.log")
+          printf 'AWS CLI ログ: %s\n' "$TMP_LOG"
+
+          if [[ -z "$ECS_CLUSTER_NAME" || -z "$ECS_SERVICE_NAME" ]]; then
+            echo "::error::ECS_CLUSTER_NAME と ECS_SERVICE_NAME を Actions のリポジトリ変数に設定してください"
+            exit 1
+          fi
+
+          cutoff=$(date -u -d '2 minutes ago' +%FT%TZ)
+          list_deployments() {
+            aws_status=0
+            deployments=$(aws ecs list-service-deployments --cluster "$ECS_CLUSTER_NAME" --service "$ECS_SERVICE_NAME" "$@" --output json 2>>"$TMP_LOG") || aws_status=$?
+            printf '%s\n' "$deployments" | tee -a "$TMP_LOG" || return
+            return "$aws_status"
+          }
+          active=$(list_deployments --status PENDING IN_PROGRESS STOP_REQUESTED ROLLBACK_REQUESTED ROLLBACK_IN_PROGRESS)
+          if jq -e '.serviceDeployments | length > 0' <<< "$active" >/dev/null; then
+            echo "::error::対象サービスには進行中のデプロイがあります"
+            exit 1
+          fi
+
+          previous=$(list_deployments --created-at "after=$cutoff" |
+            jq -c '[.serviceDeployments[].serviceDeploymentArn]')
+          aws_status=0
+          update_result=$(aws ecs update-service --cluster "$ECS_CLUSTER_NAME" --service "$ECS_SERVICE_NAME" --force-new-deployment 2>>"$TMP_LOG") || aws_status=$?
+          printf '%s\n' "$update_result" | tee -a "$TMP_LOG" >/dev/null
+          if (( aws_status != 0 )); then exit "$aws_status"; fi
+
+          deadline=$((SECONDS + 35 * 60))
+          deployment_arn=""
+          while (( SECONDS < deadline )); do
+            if [[ -z "$deployment_arn" ]]; then
+              candidates=$(list_deployments --created-at "after=$cutoff" |
+                jq -c --argjson previous "$previous" '
+                  [.serviceDeployments[].serviceDeploymentArn
+                   | select(. as $arn | $previous | index($arn) | not)]
+                ')
+              deployment_arn=$(jq -r 'first // empty' <<< "$candidates")
+            fi
+
+            status=NOT_FOUND
+            if [[ -n "$deployment_arn" ]]; then
+              aws_status=0
+              details=$(aws ecs describe-service-deployments --service-deployment-arns "$deployment_arn" --output json 2>>"$TMP_LOG") || aws_status=$?
+              printf '%s\n' "$details" | tee -a "$TMP_LOG" >/dev/null
+              if (( aws_status != 0 )); then exit "$aws_status"; fi
+              status=$(jq -r '.serviceDeployments[0].status // "NOT_FOUND"' <<< "$details")
+            fi
+
+            printf '[%s] deployment=%s status=%s\n' \
+              "$(date -u +%T)" "${deployment_arn:-未特定}" "$status"
+            case "$status" in
+              SUCCESSFUL|STOPPED|ROLLBACK_SUCCESSFUL|ROLLBACK_FAILED)
+                printf 'ECS deployment: `%s`\n\nStatus: `%s`\n' \
+                  "$deployment_arn" "$status" >> "$GITHUB_STEP_SUMMARY"
+                if [[ "$status" == SUCCESSFUL ]]; then
+                  echo "デプロイが成功しました"
+                  exit 0
+                fi
+                echo "::error::ECS デプロイが成功しませんでした（$status）"
+                exit 1
+                ;;
+            esac
+            sleep 15
+          done
+
+          echo "::error::35分以内に対象デプロイの成否を確定できませんでした"
+          exit 1
