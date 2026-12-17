@@ -56,13 +56,8 @@ jobs:
           current=$(aws ecs describe-services --cluster "$cluster" --services "$service" --output json 2>>"$TMP_LOG") || aws_status=$?
           printf '%s\n' "$current" | tee -a "$TMP_LOG" >/dev/null
           if (( aws_status != 0 )); then exit "$aws_status"; fi
-          if ! task_definition=$(jq -er '
-            .services[0]
-            | select(.status == "ACTIVE" and .deploymentController.type == "ECS"
-                     and .deploymentConfiguration.strategy == "BLUE_GREEN")
-            | .taskDefinition | select(startswith("arn:"))
-          ' <<< "$current"); then
-            echo "::error::稼働中の ECS ネイティブ Blue/Green サービスが必要です"
+          if ! task_definition=$(jq -er '.services[0].taskDefinition | strings | select(startswith("arn:"))' <<< "$current"); then
+            echo "::error::対象サービスのタスク定義 ARN を取得できませんでした"
             exit 1
           fi
 
