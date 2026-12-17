@@ -84,11 +84,6 @@ jobs:
                   [.serviceDeployments[].serviceDeploymentArn
                    | select(. as $arn | $previous | index($arn) | not)]
                 ')
-              # This lock only covers GitHub workflows using the same group.
-              if jq -e 'length > 1' <<< "$candidates" >/dev/null; then
-                echo "::error::新しいデプロイが複数あり、今回のデプロイを一意に特定できません"
-                exit 1
-              fi
               deployment_arn=$(jq -r 'first // empty' <<< "$candidates")
             fi
 
