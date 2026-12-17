@@ -44,11 +44,6 @@ jobs:
           TMP_LOG=$(mktemp "$RUNNER_TEMP/ecs-native-blue-green-force-deploy.XXXXXX.log")
           printf 'AWS CLI ログ: %s\n' "$TMP_LOG"
 
-          aws_logged() {
-            # Keep stderr out of the JSON stream and wait for both log writes.
-            { aws "$@" 2>&1 1>&3 | tee -a "$TMP_LOG" >&2; } 3>&1 | tee -a "$TMP_LOG"
-          }
-
           if [[ ! "$STACK_SUFFIX" =~ ^[0-9]{14}$ ]]; then
             echo "::error::スタック識別子は14桁で指定してください"
             exit 1
@@ -56,7 +51,11 @@ jobs:
 
           cluster="eiei-mun-fc-ecs-$STACK_SUFFIX"
           service="$cluster"
-          current=$(aws_logged ecs describe-services --cluster "$cluster" --services "$service" --output json)
+          # 標準エラーを別経路で追記し、jq に渡す JSON を分ける。
+          current=$(
+            { aws ecs describe-services --cluster "$cluster" --services "$service" --output json \
+                2>&1 1>&3 | tee -a "$TMP_LOG" >&2; } 3>&1 | tee -a "$TMP_LOG"
+          )
           if ! task_definition=$(jq -er '
             .services[0]
             | select(.status == "ACTIVE" and .deploymentController.type == "ECS"
@@ -69,7 +68,8 @@ jobs:
 
           cutoff=$(date -u -d '2 minutes ago' +%FT%TZ)
           list_deployments() {
-            aws_logged ecs list-service-deployments --cluster "$cluster" --service "$service" "$@" --output json
+            { aws ecs list-service-deployments --cluster "$cluster" --service "$service" "$@" --output json \
+                2>&1 1>&3 | tee -a "$TMP_LOG" >&2; } 3>&1 | tee -a "$TMP_LOG"
           }
           active=$(list_deployments --status PENDING IN_PROGRESS STOP_REQUESTED ROLLBACK_REQUESTED ROLLBACK_IN_PROGRESS)
           if jq -e '.serviceDeployments | length > 0' <<< "$active" >/dev/null; then
@@ -79,7 +79,8 @@ jobs:
 
           previous=$(list_deployments --created-at "after=$cutoff" |
             jq -c '[.serviceDeployments[].serviceDeploymentArn]')
-          aws_logged ecs update-service --cluster "$cluster" --service "$service" --force-new-deployment >/dev/null
+          { aws ecs update-service --cluster "$cluster" --service "$service" --force-new-deployment \
+              2>&1 1>&3 | tee -a "$TMP_LOG" >&2; } 3>&1 | tee -a "$TMP_LOG" >/dev/null
 
           deadline=$((SECONDS + 35 * 60))
           deployment_arn=""
@@ -99,7 +100,10 @@ jobs:
 
             status=NOT_FOUND
             if [[ -n "$deployment_arn" ]]; then
-              details=$(aws_logged ecs describe-service-deployments --service-deployment-arns "$deployment_arn" --output json)
+              details=$(
+                { aws ecs describe-service-deployments --service-deployment-arns "$deployment_arn" --output json \
+                    2>&1 1>&3 | tee -a "$TMP_LOG" >&2; } 3>&1 | tee -a "$TMP_LOG"
+              )
               status=$(jq -r '.serviceDeployments[0].status // "NOT_FOUND"' <<< "$details")
             fi
 
