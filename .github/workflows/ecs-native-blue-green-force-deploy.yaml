@@ -7,8 +7,7 @@ permissions:
   id-token: write
 
 concurrency:
-  # Share the deployment lock with the preparation, deploy, and cleanup workflows.
-  group: fixdepoy-ecs-deployment
+  group: ecs-blue-green-deployment
   cancel-in-progress: false
 
 env:
@@ -24,6 +23,10 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     environment: dev
+    concurrency:
+      # Shared with the existing preparation, deployment, and cleanup workflows.
+      group: fixdepoy-ecs-deployment
+      cancel-in-progress: false
     timeout-minutes: 45
     steps:
       - name: AWS に OIDC で接続
@@ -103,6 +106,7 @@ jobs:
                 printf 'ECS deployment: `%s`\n\nTask definition: `%s`\n\nStatus: `%s`\n' \
                   "$deployment_arn" "$task_definition" "$status" >> "$GITHUB_STEP_SUMMARY"
                 if [[ "$status" == SUCCESSFUL ]]; then
+                  echo "デプロイが成功しました"
                   exit 0
                 fi
                 echo "::error::ECS デプロイが成功しませんでした（$status）"
