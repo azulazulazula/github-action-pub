@@ -42,7 +42,6 @@ jobs:
         run: |
           set -euo pipefail
           TMP_LOG=$(mktemp "$RUNNER_TEMP/ecs-native-blue-green-force-deploy.XXXXXX.log")
-          aws_stderr=$(mktemp "$RUNNER_TEMP/ecs-force-stderr.XXXXXX")
           printf 'AWS CLI ログ: %s\n' "$TMP_LOG"
 
           if [[ ! "$STACK_SUFFIX" =~ ^[0-9]{14}$ ]]; then
@@ -52,10 +51,9 @@ jobs:
 
           cluster="eiei-mun-fc-ecs-$STACK_SUFFIX"
           service="$cluster"
-          # AWS CLI の標準出力と標準エラーを別々に取得する。
+          # 標準エラーはログへ直接追記し、変数には標準出力だけを入れる。
           aws_status=0
-          current=$(aws ecs describe-services --cluster "$cluster" --services "$service" --output json 2>"$aws_stderr") || aws_status=$?
-          tee -a "$TMP_LOG" < "$aws_stderr" >&2
+          current=$(aws ecs describe-services --cluster "$cluster" --services "$service" --output json 2>>"$TMP_LOG") || aws_status=$?
           printf '%s\n' "$current" | tee -a "$TMP_LOG" >/dev/null
           if (( aws_status != 0 )); then exit "$aws_status"; fi
           if ! task_definition=$(jq -er '
@@ -71,8 +69,7 @@ jobs:
           cutoff=$(date -u -d '2 minutes ago' +%FT%TZ)
           list_deployments() {
             aws_status=0
-            deployments=$(aws ecs list-service-deployments --cluster "$cluster" --service "$service" "$@" --output json 2>"$aws_stderr") || aws_status=$?
-            tee -a "$TMP_LOG" < "$aws_stderr" >&2 || return
+            deployments=$(aws ecs list-service-deployments --cluster "$cluster" --service "$service" "$@" --output json 2>>"$TMP_LOG") || aws_status=$?
             printf '%s\n' "$deployments" | tee -a "$TMP_LOG" || return
             return "$aws_status"
           }
@@ -85,8 +82,7 @@ jobs:
           previous=$(list_deployments --created-at "after=$cutoff" |
             jq -c '[.serviceDeployments[].serviceDeploymentArn]')
           aws_status=0
-          update_result=$(aws ecs update-service --cluster "$cluster" --service "$service" --force-new-deployment 2>"$aws_stderr") || aws_status=$?
-          tee -a "$TMP_LOG" < "$aws_stderr" >&2
+          update_result=$(aws ecs update-service --cluster "$cluster" --service "$service" --force-new-deployment 2>>"$TMP_LOG") || aws_status=$?
           printf '%s\n' "$update_result" | tee -a "$TMP_LOG" >/dev/null
           if (( aws_status != 0 )); then exit "$aws_status"; fi
 
@@ -109,8 +105,7 @@ jobs:
             status=NOT_FOUND
             if [[ -n "$deployment_arn" ]]; then
               aws_status=0
-              details=$(aws ecs describe-service-deployments --service-deployment-arns "$deployment_arn" --output json 2>"$aws_stderr") || aws_status=$?
-              tee -a "$TMP_LOG" < "$aws_stderr" >&2
+              details=$(aws ecs describe-service-deployments --service-deployment-arns "$deployment_arn" --output json 2>>"$TMP_LOG") || aws_status=$?
               printf '%s\n' "$details" | tee -a "$TMP_LOG" >/dev/null
               if (( aws_status != 0 )); then exit "$aws_status"; fi
               status=$(jq -r '.serviceDeployments[0].status // "NOT_FOUND"' <<< "$details")
