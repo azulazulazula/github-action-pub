@@ -1,0 +1,123 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Fargate service with a CloudFormation-owned task definition and native blue green deployments.
+Parameters:
+  RepositoryUri:
+    Type: String
+    Description: ECRスタックが出力するリポジトリURIを指定
+  TaskExecutionRoleArn:
+    Type: String
+    Description: ECSタスク実行ロールのARNを指定
+  LoadBalancerRoleArn:
+    Type: String
+    Description: ECSがロードバランサーの転送先を切り替えるためのロールARNを指定
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  Subnets:
+    Type: List<AWS::EC2::Subnet::Id>
+  NlbSecurityGroup:
+    Type: AWS::EC2::SecurityGroup::Id
+  ProductionListenerArn:
+    Type: String
+  BlueArn:
+    Type: String
+  GreenArn:
+    Type: String
+  ImageUri:
+    Type: String
+    Default: ''
+    AllowedPattern: '(?:[0-9]{12}\.dkr\.ecr\.[a-z0-9-]+\.amazonaws\.com(?:\.cn)?/[a-z0-9][a-z0-9._/-]*(?:@sha256:[a-f0-9]{64}|:latest))?'
+  CircuitBreakerMode:
+    Type: String
+    Default: enabled
+    AllowedValues: [enabled, disabled]
+Conditions:
+  UseDefaultImage: !Equals [!Ref ImageUri, '']
+  CircuitBreakerEnabled: !Equals [!Ref CircuitBreakerMode, enabled]
+Resources:
+  Cluster:
+    Type: AWS::ECS::Cluster
+    Properties:
+      ClusterName: !Ref AWS::StackName
+  TasksSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: Application port from the internal NLB only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, SourceSecurityGroupId: !Ref NlbSecurityGroup}
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 443, ToPort: 443, CidrIp: 0.0.0.0/0}
+  ContainerLogs:
+    Type: AWS::Logs::LogGroup
+    Metadata:
+      com.aws.cloudformation.Context:
+        why: Collect stdout and stderr from each Fargate task.
+    Properties:
+      LogGroupName: !Sub '/ecs/${AWS::StackName}'
+      RetentionInDays: 14
+  TaskDefinition:
+    Type: AWS::ECS::TaskDefinition
+    Properties:
+      Family: !Ref AWS::StackName
+      Cpu: '256'
+      Memory: '512'
+      NetworkMode: awsvpc
+      RequiresCompatibilities: [FARGATE]
+      ExecutionRoleArn: !Ref TaskExecutionRoleArn
+      RuntimePlatform: {CpuArchitecture: X86_64, OperatingSystemFamily: LINUX}
+      ContainerDefinitions:
+        - Name: web
+          Image: !If
+            - UseDefaultImage
+            - !Sub '${RepositoryUri}:latest'
+            - !Ref ImageUri
+          Essential: true
+          LogConfiguration:
+            LogDriver: awslogs
+            Options:
+              awslogs-group: !Ref ContainerLogs
+              awslogs-region: !Ref AWS::Region
+              awslogs-stream-prefix: web
+          PortMappings:
+            - {ContainerPort: 80, Protocol: tcp}
+  Service:
+    Type: AWS::ECS::Service
+    Properties:
+      ServiceName: !Ref AWS::StackName
+      Cluster: !Ref Cluster
+      TaskDefinition: !Ref TaskDefinition
+      LaunchType: FARGATE
+      DesiredCount: 2
+      HealthCheckGracePeriodSeconds: 30
+      DeploymentController: {Type: ECS}
+      DeploymentConfiguration:
+        Strategy: BLUE_GREEN
+        BakeTimeInMinutes: 5
+        MaximumPercent: 200
+        MinimumHealthyPercent: 100
+        DeploymentCircuitBreaker: !If
+          - CircuitBreakerEnabled
+          - Enable: true
+            Rollback: true
+          - Enable: false
+            Rollback: false
+      NetworkConfiguration:
+        AwsvpcConfiguration:
+          AssignPublicIp: ENABLED
+          Subnets: !Ref Subnets
+          SecurityGroups: [!Ref TasksSecurityGroup]
+      LoadBalancers:
+        - ContainerName: web
+          ContainerPort: 80
+          TargetGroupArn: !Ref BlueArn
+          AdvancedConfiguration:
+            AlternateTargetGroupArn: !Ref GreenArn
+            ProductionListenerRule: !Ref ProductionListenerArn
+            RoleArn: !Ref LoadBalancerRoleArn
+Outputs:
+  ClusterName:
+    Value: !Ref Cluster
+  ServiceName:
+    Value: !GetAtt Service.Name
+  TaskDefinitionArn:
+    Value: !Ref TaskDefinition

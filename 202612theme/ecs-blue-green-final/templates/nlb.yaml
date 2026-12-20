@@ -1,0 +1,80 @@
+AWSTemplateFormatVersion: "2010-09-09"
+Description: Internal two-AZ NLB with target groups for ECS native blue green.
+Parameters:
+  VpcId:
+    Type: AWS::EC2::VPC::Id
+  Subnets:
+    Type: List<AWS::EC2::Subnet::Id>
+  VpcCidr:
+    Type: String
+  ProductionTarget:
+    Type: String
+    AllowedValues: [Blue, Green]
+    Default: Blue
+Conditions:
+  IsBlue: !Equals [!Ref ProductionTarget, Blue]
+Resources:
+  ListenerSecurityGroup:
+    Type: AWS::EC2::SecurityGroup
+    Properties:
+      GroupDescription: HTTP from the deployment VPC only
+      VpcId: !Ref VpcId
+      SecurityGroupIngress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Ref VpcCidr}
+      SecurityGroupEgress:
+        - {IpProtocol: tcp, FromPort: 80, ToPort: 80, CidrIp: !Ref VpcCidr}
+  LoadBalancer:
+    Type: AWS::ElasticLoadBalancingV2::LoadBalancer
+    Properties:
+      Name: !Ref AWS::StackName
+      Type: network
+      Scheme: internal
+      Subnets: !Ref Subnets
+      SecurityGroups: [!Ref ListenerSecurityGroup]
+      LoadBalancerAttributes:
+        - {Key: load_balancing.cross_zone.enabled, Value: 'true'}
+  Blue:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub '${AWS::StackName}-blue'
+      VpcId: !Ref VpcId
+      TargetType: ip
+      Port: 80
+      Protocol: TCP
+      #アプリ側で期待する疎通コマンドを入れる
+      HealthCheckProtocol: TCP
+  Green:
+    Type: AWS::ElasticLoadBalancingV2::TargetGroup
+    Properties:
+      Name: !Sub '${AWS::StackName}-green'
+      VpcId: !Ref VpcId
+      TargetType: ip
+      Port: 80
+      Protocol: TCP
+      #アプリ側で期待する疎通コマンドを入れる
+      HealthCheckProtocol: TCP
+  ProductionListener:
+    Type: AWS::ElasticLoadBalancingV2::Listener
+    Properties:
+      LoadBalancerArn: !Ref LoadBalancer
+      Port: 80
+      Protocol: TCP
+      DefaultActions:
+        - Type: forward
+          ForwardConfig:
+            TargetGroups:
+              - TargetGroupArn: !Ref Blue
+                Weight: !If [IsBlue, 100, 0]
+              - TargetGroupArn: !Ref Green
+                Weight: !If [IsBlue, 0, 100]
+Outputs:
+  ListenerArn:
+    Value: !Ref ProductionListener
+  BlueArn:
+    Value: !Ref Blue
+  GreenArn:
+    Value: !Ref Green
+  SecurityGroupId:
+    Value: !Ref ListenerSecurityGroup
+  DnsName:
+    Value: !GetAtt LoadBalancer.DNSName
